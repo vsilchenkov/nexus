@@ -99,6 +99,19 @@ func TestCircuitBreaker_IgnoreInternalErrors_E2E(t *testing.T) {
 	send(odata.ID, 2, http.StatusInternalServerError)
 	assert.Equal(t, circuitbreaker.StateOpen, state(odata), "без флага 500 открывают защиту, как до §119")
 
+	// §119.5: отбитый защитой запрос получает тело и Retry-After из настоящего
+	// состояния в Redis — пауза узла не задана, действует глобальная (минута).
+	n, err := reader.GetByID(ctx, odata.ID)
+	require.NoError(t, err)
+	out := uc.Send(ctx, senderuc.SendInput{
+		ID: "req-open", NodeID: n.ID, NodePath: n.Path, RootMethod: domain.RootMethodRequest,
+		TargetURL: n.TargetURL, Method: http.MethodGet, TimeoutMs: 1000,
+	})
+	require.Equal(t, http.StatusServiceUnavailable, int(out.StatusCode))
+	assert.JSONEq(t, `{"error":"circuit breaker open"}`, string(out.Body))
+	assert.Equal(t, "application/json; charset=utf-8", out.Headers["Content-Type"])
+	assert.Contains(t, []string{"59", "60"}, out.Headers["Retry-After"], "остаток минутной паузы")
+
 	send(proxy.ID, 2, http.StatusServiceUnavailable)
 	assert.Equal(t, circuitbreaker.StateOpen, state(proxy), "503 открывает защиту и с флагом 500")
 }

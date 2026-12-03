@@ -101,6 +101,9 @@ type CircuitBreaker interface {
 	// в момент учёта, а не при создании breaker'а, потому что у каждого узла он
 	// свой, а breaker в процессе один.
 	RecordFailure(ctx context.Context, key string, p domain.BreakerPolicy) error
+	// RetryAfter — остаток паузы открытого breaker'а до пробного запроса
+	// (§119.5); 0 — пауза истекла или проба уже выдана.
+	RetryAfter(ctx context.Context, key string) (time.Duration, error)
 }
 
 // noopBreaker используется, если CB отключён (cfg-зависимость не настроена).
@@ -111,6 +114,7 @@ func (noopBreaker) RecordSuccess(context.Context, string) error { return nil }
 func (noopBreaker) RecordFailure(context.Context, string, domain.BreakerPolicy) error {
 	return nil
 }
+func (noopBreaker) RetryAfter(context.Context, string) (time.Duration, error) { return 0, nil }
 
 // HostResolver — неблокирующий lookup PTR-имени клиента (§67, колонка
 // client_host). Контракт: значение возвращается МГНОВЕННО из кеша или "";
@@ -284,8 +288,13 @@ func (u *SendUsecase) Send(ctx context.Context, in SendInput) SendOutput {
 		if in.LoggingEnabled && !in.DryRun {
 			u.logw.Write(ctx, in.ClickHouseTable, rec)
 		}
+		// §119.5: статус и Error прежние — на них держатся DLQ, метрики и исход
+		// узла; тело и заголовки — для клиента, который до §119 получал пустой
+		// 503 и не знал, когда повторить.
 		return SendOutput{
 			StatusCode: 503,
+			Headers:    u.breakerOpenHeaders(ctx, in),
+			Body:       []byte(breakerOpenBody),
 			Error:      "circuit breaker open",
 			DurationMs: rec.Duration,
 		}

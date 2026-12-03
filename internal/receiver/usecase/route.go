@@ -382,6 +382,11 @@ func (u *RouteUsecase) callSender(
 		}
 		if out.Body == nil {
 			out.Body = []byte(`{"error":"upstream unavailable"}`)
+			// §119.5: тело JSON — и тип JSON; Handler берёт его из Headers.
+			if out.Headers == nil {
+				out.Headers = make(map[string]string, 1)
+			}
+			out.Headers["Content-Type"] = "application/json; charset=utf-8"
 		}
 	}
 	return out, nil

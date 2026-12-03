@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"nexus/internal/domain"
@@ -195,6 +196,41 @@ func (u *SendUsecase) logAbstain(ctx context.Context, in SendInput, lastErr erro
 		u.logger.Str("node", in.NodePath),
 		u.logger.Int("duration_ms", int(rec.Duration)),
 		u.logger.Err(ctx.Err()))
+}
+
+// breakerOpenBody — тело ответа клиенту, которого отбила открытая защита
+// узла (§119.5). Текст совпадает с SendOutput.Error этой ветки.
+const breakerOpenBody = `{"error":"circuit breaker open"}`
+
+// breakerOpenHeaders — заголовки ответа открытой защиты (§119.5): JSON-тип тела
+// и Retry-After — остаток паузы до пробного запроса. Не прочитали состояние
+// (Redis) — тело остаётся, а Retry-After нет: выдуманное число хуже никакого.
+func (u *SendUsecase) breakerOpenHeaders(ctx context.Context, in SendInput) map[string]string {
+	h := map[string]string{"Content-Type": "application/json; charset=utf-8"}
+	left, err := u.cb.RetryAfter(ctx, breakerKey(in.NodeID, in.NodePath))
+	if err != nil {
+		u.logger.Debug("send: breaker cooldown not read, Retry-After omitted",
+			u.logger.Str("id", in.ID),
+			u.logger.Str("node", in.NodePath),
+			u.logger.Err(err))
+		return h
+	}
+	secs := retryAfterSeconds(left)
+	h["Retry-After"] = strconv.Itoa(secs)
+	u.logger.Debug("send: circuit breaker open, Retry-After set",
+		u.logger.Str("id", in.ID),
+		u.logger.Str("node", in.NodePath),
+		u.logger.Int("cooldown_left_ms", int(left.Milliseconds())),
+		u.logger.Int("retry_after_sec", secs))
+	return h
+}
+
+// retryAfterSeconds — остаток паузы в целых секундах для Retry-After:
+// округление вверх (раньше срока проба не пройдёт), минимум 1 — пауза истекла
+// или проба уже выдана, и повторять имеет смысл почти сразу, но не в ту же
+// миллисекунду.
+func retryAfterSeconds(left time.Duration) int {
+	return max(int((left+time.Second-1)/time.Second), 1)
 }
 
 // failureReason — причина для лога и ответа клиенту, когда вызов не состоялся.

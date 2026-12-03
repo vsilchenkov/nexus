@@ -150,7 +150,7 @@ func (h *Handler) handleIngress(c *gin.Context) {
 // @Success  202  {object}  map[string]interface{}  "queued (paused node, §3.6)"
 // @Failure  404  {object}  map[string]string  "node not found (в т.ч. узел RabbitMQAsync — входящего HTTP у него нет)"
 // @Failure  405  {object}  map[string]string  "метод не принимается узлом; либо GET-подписка SSE у узла с отказом от потока (§107, заголовок Allow)"
-// @Failure  503  {object}  map[string]string  "sender unavailable — Sender перезапускается и не поднялся за sender_grpc.ready_wait_ms; вызов не отправлялся, повторить после Retry-After (§109.3)"
+// @Failure  503  {object}  map[string]string  "sender unavailable — Sender перезапускается и не поднялся за sender_grpc.ready_wait_ms; вызов не отправлялся, повторить после Retry-After (§109.3). Либо {"error":"circuit breaker open"} — защита узла открыта после серии отказов получателя, вызов не отправлялся; Retry-After — секунды до пробного запроса (§119.5)"
 // @Router   /api/v1/{path} [post]
 //
 // handleAuto — короткая форма адреса §78.1: /api/v1/<team_slug>/<node_path> без
@@ -216,7 +216,7 @@ func splitTeamSlugAndPath(raw string) (teamSlug, nodePath string) {
 // @Failure  403  {object}  map[string]string  "url not in allowlist"
 // @Failure  404  {object}  map[string]string  "node not found"
 // @Failure  405  {object}  map[string]string  "метод не принимается узлом; либо GET-подписка SSE у узла с отказом от потока (§107, заголовок Allow)"
-// @Failure  503  {object}  map[string]string  "sender unavailable — Sender перезапускается и не поднялся за sender_grpc.ready_wait_ms; вызов не отправлялся, повторить после Retry-After (§109.3)"
+// @Failure  503  {object}  map[string]string  "sender unavailable — Sender перезапускается и не поднялся за sender_grpc.ready_wait_ms; вызов не отправлялся, повторить после Retry-After (§109.3). Либо {"error":"circuit breaker open"} — защита узла открыта после серии отказов получателя, вызов не отправлялся; Retry-After — секунды до пробного запроса (§119.5)"
 // @Router   /api/v1/request/{path} [post]
 //
 // rest — путь после сегмента метода (или весь путь при короткой форме §78.1),

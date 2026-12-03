@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
@@ -256,6 +257,7 @@ func (b *countingBreaker) RecordFailure(context.Context, string, domain.BreakerP
 	b.failures++
 	return nil
 }
+func (*countingBreaker) RetryAfter(context.Context, string) (time.Duration, error) { return 0, nil }
 
 // TestServer_Send_BreakerIgnoreTimeoutsReachesUsecase (§107.3): sync-путь узел
 // из БД не читает — флаг приезжает полем 34 запроса. Потерянный маппинг сделал

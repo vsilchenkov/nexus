@@ -278,6 +278,52 @@ func TestHandleSync_ForwardsResponseBodyAndHeaders(t *testing.T) {
 	assert.Empty(t, w.Header().Get("Connection"), "hop-by-hop заголовок должен быть вырезан")
 }
 
+// TestHandleSync_BreakerOpenResponseForwarded — §119.5: ответ открытой защиты
+// собирает Sender (тело, Content-Type, Retry-After), и Receiver обязан донести
+// его клиенту как есть — без пустого тела и без потери Retry-After. Повод —
+// боевая жалоба 03.12.2026: клиент получал пустой 503 и не знал, когда
+// повторить.
+func TestHandleSync_BreakerOpenResponseForwarded(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	node := &domain.Node{
+		Path:             "vika_lrn",
+		RootMethod:       domain.RootMethodRequest,
+		Status:           domain.NodeStatusEnabled,
+		URLMode:          domain.URLModeStatic,
+		TargetURL:        "http://upstream.local/lrn/odata/standard.odata",
+		IncomingMethod:   domain.HTTPMethodAny,
+		OutgoingMethod:   domain.HTTPMethodAny,
+		AuthType:         domain.AuthTypeNone,
+		IncomingAuthType: domain.IncomingAuthTypeNone,
+		PathPassthrough:  true,
+	}
+	sender := syncStubSender{resp: &senderv1.SendResponse{
+		StatusCode: http.StatusServiceUnavailable,
+		Error:      "circuit breaker open",
+		Body:       []byte(`{"error":"circuit breaker open"}`),
+		Headers: map[string]string{
+			"Content-Type": "application/json; charset=utf-8",
+			"Retry-After":  "23",
+		},
+	}}
+	route := usecase.NewRouteUsecase(syncStubReader{node: node}, sender, 5, logging.NewNoop())
+	h := New(route, nil, usecase.NewBodyLimitsProvider(0, 0, logging.NewNoop()), nil, logging.NewNoop())
+
+	r := gin.New()
+	h.Register(r)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/request/vika_lrn/Catalog_X?$filter=Code%20eq%20'A'&$format=json", nil)
+	r.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.JSONEq(t, `{"error":"circuit breaker open"}`, w.Body.String())
+	assert.Equal(t, "application/json; charset=utf-8", w.Header().Get("Content-Type"))
+	assert.Equal(t, "23", w.Header().Get("Retry-After"))
+}
+
 // §43-rev: тело запроса больше receiver.max_body_bytes → 413 (не 400, не 502).
 // readBody общий для sync/async/callback — проверяем sync и async.
 func TestHandle_BodyTooLarge_Returns413(t *testing.T) {

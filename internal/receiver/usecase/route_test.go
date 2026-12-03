@@ -470,6 +470,8 @@ func TestRoute_UpstreamNoResponse_StatusMapping(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, out.StatusCode)
 			assert.JSONEq(t, `{"error":"upstream unavailable"}`, string(out.Body))
+			// §119.5: тело JSON — и тип JSON (до §119 Content-Type был пуст).
+			assert.Equal(t, "application/json; charset=utf-8", out.Headers["Content-Type"])
 		})
 	}
 }
