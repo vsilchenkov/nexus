@@ -242,4 +242,25 @@ describe("ConfigTab — флаги §107", () => {
     await waitFor(() => expect(screen.getByText("node.form.incoming_method")).toBeInTheDocument());
     expect(screen.queryByText("node.fields.sse_decline")).toBeNull();
   });
+
+  // §119.4: строка «Ответ 500 и защита» — только при включённом флаге, у любого
+  // типа узла, независимо от флага таймаутов.
+  it("флаг ответа 500 даёт свою строку, флаг таймаутов — нет", async () => {
+    renderFlags({
+      root_method: "requestAsync",
+      breaker_ignore_timeouts: false,
+      breaker_ignore_internal_errors: true,
+    });
+    await waitFor(() =>
+      expect(screen.getByText("node.fields.breaker_ignore_internal_errors")).toBeInTheDocument(),
+    );
+    expect(screen.getByText("node.fields.breaker_ignore_internal_errors_value")).toBeInTheDocument();
+    expect(screen.queryByText("node.fields.breaker_ignore_timeouts")).toBeNull();
+  });
+
+  it("выключенный флаг ответа 500 строки не даёт", async () => {
+    renderFlags({ root_method: "request", breaker_ignore_internal_errors: false });
+    await waitFor(() => expect(screen.getByText("node.form.incoming_method")).toBeInTheDocument());
+    expect(screen.queryByText("node.fields.breaker_ignore_internal_errors")).toBeNull();
+  });
 });

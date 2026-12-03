@@ -127,6 +127,8 @@ type Form = {
   circuit_breaker_cooldown_sec: number;
   // §107.3: таймаут при установленном соединении не открывает защиту.
   breaker_ignore_timeouts: boolean;
+  // §119.4: ответ 500 не открывает защиту.
+  breaker_ignore_internal_errors: boolean;
   status: "enabled" | "disabled" | "paused";
   forward_headers: string[];
   log_request_body: boolean;
@@ -203,6 +205,7 @@ const emptyForm: Form = {
   circuit_breaker_threshold: 0,
   circuit_breaker_cooldown_sec: 0,
   breaker_ignore_timeouts: false,
+  breaker_ignore_internal_errors: false,
   status: "enabled",
   forward_headers: [],
   log_request_body: false,
@@ -1069,6 +1072,20 @@ export default function NodeSettings() {
                 <LabelHint content={t("node.help.breaker_ignore_timeouts")} />
               </div>
               <p className="mt-1 text-xs text-fg-subtle">{t("node.form.breaker_ignore_timeouts_hint")}</p>
+            </div>
+            {/* §119.4: тоже у всех типов узлов; прощает только ответ ровно 500. */}
+            <div className="mt-3">
+              <div className="flex items-center gap-1">
+                <Toggle
+                  checked={form.breaker_ignore_internal_errors}
+                  onChange={(v) => set("breaker_ignore_internal_errors", v)}
+                  label={t("node.form.breaker_ignore_internal_errors")}
+                />
+                <LabelHint content={t("node.help.breaker_ignore_internal_errors")} />
+              </div>
+              <p className="mt-1 text-xs text-fg-subtle">
+                {t("node.form.breaker_ignore_internal_errors_hint")}
+              </p>
             </div>
           </Card>
 
