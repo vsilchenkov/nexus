@@ -55,6 +55,8 @@ type SendInput struct {
 	BreakerCooldownSec int32
 	// §107.3: таймаут при установленном соединении не засчитывается breaker'у.
 	BreakerIgnoreTimeouts bool
+	// §119.4: ответ получателя со статусом ровно 500 не засчитывается breaker'у.
+	BreakerIgnoreInternalErrors bool
 
 	// §55: вызов тестовый (dry-run из UI). HTTP-запрос выполняется по-настоящему
 	// и тем же клиентом, но следов на узле не остаётся: ни лога в ClickHouse, ни

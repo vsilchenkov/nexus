@@ -8167,6 +8167,10 @@ const docTemplate = `{
                         "basic_from_request"
                     ]
                 },
+                "breaker_ignore_internal_errors": {
+                    "description": "§119.4: ответ получателя ровно 500 не засчитывается breaker'у.",
+                    "type": "boolean"
+                },
                 "breaker_ignore_timeouts": {
                     "description": "§107.3: таймаут при установленном соединении не засчитывается breaker'у.",
                     "type": "boolean"
@@ -9132,6 +9136,10 @@ const docTemplate = `{
                 "auth_type": {
                     "type": "string"
                 },
+                "breaker_ignore_internal_errors": {
+                    "description": "BreakerIgnoreInternalErrors — §119.4: ответ 500 не открывает защиту узла.",
+                    "type": "boolean"
+                },
                 "breaker_ignore_timeouts": {
                     "type": "boolean"
                 },
@@ -9761,6 +9769,10 @@ const docTemplate = `{
                         "token_from_request",
                         "basic_from_request"
                     ]
+                },
+                "breaker_ignore_internal_errors": {
+                    "description": "§119.4: ответ получателя ровно 500 не засчитывается breaker'у.",
+                    "type": "boolean"
                 },
                 "breaker_ignore_timeouts": {
                     "description": "§107.3: таймаут при установленном соединении не засчитывается breaker'у.",

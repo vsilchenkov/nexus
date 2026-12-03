@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"nexus/internal/domain"
@@ -18,6 +19,16 @@ const (
 	voteUnhealthy                    // 5xx, наш таймаут, отказ транспорта
 	voteAbstain                      // исход о здоровье узла не говорит ничего
 )
+
+// breakerLeniency — флаги узла, по которым часть отказов получателя breaker НЕ
+// засчитывает (воздерживается). По умолчанию (нулевое значение) — строгий
+// учёт, как до флагов.
+type breakerLeniency struct {
+	// IgnoreTimeouts — §107.3: таймаут при установленном соединении.
+	IgnoreTimeouts bool
+	// IgnoreInternalErrors — §119.4: ответ ровно 500.
+	IgnoreInternalErrors bool
+}
 
 // Пределы на записи, выполняемые ПОСЛЕ вызова на отвязанном контексте (§81.2).
 // Небольшие: это best-effort записи в Redis, задерживать освобождение горутины
@@ -60,10 +71,10 @@ func breakerKey(nodeID, nodePath string) string {
 // истёкшего дедлайна, иначе чужой дедлайн, появившись выше по стеку, снова
 // будет засчитан приёмнику.
 //
-// ignoreTimeouts — флаг узла §107.3: таймаут при установленном соединении
-// (port.ErrResponseTimeout) — воздержание, а не отказ. Успехом он не считается
-// намеренно: иначе обнулял бы счёт настоящих отказов соединения.
-func classifyUpstream(ctx context.Context, resp *port.HTTPResponse, lastErr error, ignoreTimeouts bool) breakerVote {
+// lenient — послабления узла (§107.3, §119.4): исходы, которые по флагу узла
+// дают воздержание, а не отказ. Успехом они не считаются намеренно: иначе
+// обнуляли бы счёт настоящих отказов соединения.
+func classifyUpstream(ctx context.Context, resp *port.HTTPResponse, lastErr error, lenient breakerLeniency) breakerVote {
 	switch {
 	case lastErr == nil && resp != nil && resp.StatusCode < 500:
 		// ЛЮБОЙ ответ < 500 — узел жив и отвечает: 4xx это ошибка данных или
@@ -73,11 +84,17 @@ func classifyUpstream(ctx context.Context, resp *port.HTTPResponse, lastErr erro
 		// Oversize-политика (§43-rev) на здоровье тоже не влияет: статус берётся
 		// фактический, а не синтезированный 502.
 		return voteHealthy
+	case lastErr == nil && resp != nil && resp.StatusCode == http.StatusInternalServerError && lenient.IgnoreInternalErrors:
+		// §119.4: получатель ответил — он на связи; 500 у него означает ошибку в
+		// запросе клиента (так отвечают, например, публикации 1С), а не
+		// недоступность. 502/503/504 сюда не попадают: это признаки того, что
+		// получателя за прокси нет или он перегружен, — их флаг не прощает.
+		return voteAbstain
 	case lastErr == nil:
 		return voteUnhealthy // 5xx
 	case ctx.Err() != nil:
 		return voteAbstain // родительский контекст умер: ответа уже не ждут
-	case ignoreTimeouts && errors.Is(lastErr, port.ErrResponseTimeout):
+	case lenient.IgnoreTimeouts && errors.Is(lastErr, port.ErrResponseTimeout):
 		// §107.3: узел медленный по природе — получатель на связи, просто не
 		// уложился в срок. Таймаут соединения сюда не попадает (нет метки).
 		return voteAbstain
@@ -108,11 +125,14 @@ func (u *SendUsecase) voteBreaker(ctx context.Context, in SendInput, resp *port.
 		return
 	}
 
-	vote := classifyUpstream(ctx, resp, lastErr, in.BreakerIgnoreTimeouts)
+	vote := classifyUpstream(ctx, resp, lastErr, breakerLeniency{
+		IgnoreTimeouts:       in.BreakerIgnoreTimeouts,
+		IgnoreInternalErrors: in.BreakerIgnoreInternalErrors,
+	})
 	if vote == voteAbstain {
 		// Ни RecordFailure, ни RecordSuccess: поток обрывов не должен ни открывать
 		// breaker живого приёмника, ни удерживать закрытым breaker мёртвого.
-		u.logAbstain(ctx, in, rec)
+		u.logAbstain(ctx, in, lastErr, rec)
 		return
 	}
 
@@ -149,10 +169,19 @@ func (u *SendUsecase) voteBreaker(ctx context.Context, in SendInput, resp *port.
 		u.logger.Str("reason", rec.Reason))
 }
 
-// logAbstain — след воздержания на debug (§51.9): из двух причин живость
-// родителя различает их однозначно — при мёртвом родителе воздерживаются всегда,
-// при живом воздержаться мог только флаг узла §107.3.
-func (u *SendUsecase) logAbstain(ctx context.Context, in SendInput, rec *domain.LogRecord) {
+// logAbstain — след воздержания на debug (§51.9). Причин три, и они
+// различаются однозначно: при мёртвом родителе воздерживаются всегда; при живом
+// воздержаться мог только флаг узла — ответ 500 (§119.4, ответ пришёл, ошибки
+// вызова нет) либо таймаут ответа (§107.3, ошибка вызова есть).
+func (u *SendUsecase) logAbstain(ctx context.Context, in SendInput, lastErr error, rec *domain.LogRecord) {
+	if ctx.Err() == nil && lastErr == nil {
+		u.logger.Debug("send: upstream 500 not counted by node setting, breaker vote abstained",
+			u.logger.Str("id", in.ID),
+			u.logger.Str("node", in.NodePath),
+			u.logger.Int("status", int(rec.Status)),
+			u.logger.Int("duration_ms", int(rec.Duration)))
+		return
+	}
 	if ctx.Err() == nil {
 		u.logger.Debug("send: response timeout not counted by node setting, breaker vote abstained",
 			u.logger.Str("id", in.ID),

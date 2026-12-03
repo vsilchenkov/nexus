@@ -200,39 +200,58 @@ func TestClassifyUpstream(t *testing.T) {
 	// Таймаут при установленном соединении — так его помечает httpclient (§107.3).
 	responseTimeout := fmt.Errorf("%w: %w", port.ErrResponseTimeout, context.DeadlineExceeded)
 
+	ignoreTO := breakerLeniency{IgnoreTimeouts: true}
+	ignore500 := breakerLeniency{IgnoreInternalErrors: true}
+	both := breakerLeniency{IgnoreTimeouts: true, IgnoreInternalErrors: true}
+
 	tests := []struct {
-		name           string
-		ctx            context.Context
-		resp           *port.HTTPResponse
-		lastErr        error
-		ignoreTimeouts bool
-		want           breakerVote
+		name    string
+		ctx     context.Context
+		resp    *port.HTTPResponse
+		lastErr error
+		lenient breakerLeniency
+		want    breakerVote
 	}{
-		{"2xx — узел жив", live, &port.HTTPResponse{StatusCode: 200}, nil, false, voteHealthy},
-		{"4xx — узел жив (§50.4)", live, &port.HTTPResponse{StatusCode: 422}, nil, false, voteHealthy},
-		{"oversize по факту 200 (§43)", live, &port.HTTPResponse{StatusCode: 200, TooLarge: true}, nil, false, voteHealthy},
-		{"5xx — нездоров", live, &port.HTTPResponse{StatusCode: 503}, nil, false, voteUnhealthy},
-		{"наш таймаут — нездоров", live, nil, context.DeadlineExceeded, false, voteUnhealthy},
-		{"отказ соединения — нездоров", live, nil, errors.New("connection refused"), false, voteUnhealthy},
-		{"клиент ушёл — воздержаться", dead, nil, context.Canceled, false, voteAbstain},
+		{"2xx — узел жив", live, &port.HTTPResponse{StatusCode: 200}, nil, breakerLeniency{}, voteHealthy},
+		{"4xx — узел жив (§50.4)", live, &port.HTTPResponse{StatusCode: 422}, nil, breakerLeniency{}, voteHealthy},
+		{"oversize по факту 200 (§43)", live, &port.HTTPResponse{StatusCode: 200, TooLarge: true}, nil, breakerLeniency{}, voteHealthy},
+		{"5xx — нездоров", live, &port.HTTPResponse{StatusCode: 503}, nil, breakerLeniency{}, voteUnhealthy},
+		{"наш таймаут — нездоров", live, nil, context.DeadlineExceeded, breakerLeniency{}, voteUnhealthy},
+		{"отказ соединения — нездоров", live, nil, errors.New("connection refused"), breakerLeniency{}, voteUnhealthy},
+		{"клиент ушёл — воздержаться", dead, nil, context.Canceled, breakerLeniency{}, voteAbstain},
 		// Порядок веток: живость родителя проверяется РАНЬШЕ признака дедлайна,
 		// иначе чужой дедлайн выше по стеку снова засчитается приёмнику.
-		{"чужой дедлайн выше по стеку — воздержаться", dead, nil, context.DeadlineExceeded, false, voteAbstain},
+		{"чужой дедлайн выше по стеку — воздержаться", dead, nil, context.DeadlineExceeded, breakerLeniency{}, voteAbstain},
 
 		// §107.3: флаг узла «не считать таймаут отказом защиты».
-		{"таймаут ответа без флага — нездоров", live, nil, responseTimeout, false, voteUnhealthy},
-		{"таймаут ответа с флагом — воздержаться", live, nil, responseTimeout, true, voteAbstain},
+		{"таймаут ответа без флага — нездоров", live, nil, responseTimeout, breakerLeniency{}, voteUnhealthy},
+		{"таймаут ответа с флагом — воздержаться", live, nil, responseTimeout, ignoreTO, voteAbstain},
 		// Без метки — таймаут на подключении (DNS, dial, TLS): получателя, может
 		// быть, нет. Флаг его не прощает — ровно то, что §80.5 требует оставить.
-		{"таймаут подключения с флагом — нездоров", live, nil, context.DeadlineExceeded, true, voteUnhealthy},
-		{"отказ соединения с флагом — нездоров", live, nil, errors.New("connection refused"), true, voteUnhealthy},
-		{"5xx с флагом — нездоров", live, &port.HTTPResponse{StatusCode: 502}, nil, true, voteUnhealthy},
-		{"2xx с флагом — узел жив", live, &port.HTTPResponse{StatusCode: 200}, nil, true, voteHealthy},
+		{"таймаут подключения с флагом — нездоров", live, nil, context.DeadlineExceeded, ignoreTO, voteUnhealthy},
+		{"отказ соединения с флагом — нездоров", live, nil, errors.New("connection refused"), ignoreTO, voteUnhealthy},
+		{"5xx с флагом — нездоров", live, &port.HTTPResponse{StatusCode: 502}, nil, ignoreTO, voteUnhealthy},
+		{"2xx с флагом — узел жив", live, &port.HTTPResponse{StatusCode: 200}, nil, ignoreTO, voteHealthy},
+		// §119.4: флаг узла «не считать ответ 500 отказом защиты» — ровно 500.
+		{"500 без флага — нездоров", live, &port.HTTPResponse{StatusCode: 500}, nil, breakerLeniency{}, voteUnhealthy},
+		{"500 с флагом — воздержаться", live, &port.HTTPResponse{StatusCode: 500}, nil, ignore500, voteAbstain},
+		{"502 с флагом 500 — нездоров", live, &port.HTTPResponse{StatusCode: 502}, nil, ignore500, voteUnhealthy},
+		{"503 с флагом 500 — нездоров", live, &port.HTTPResponse{StatusCode: 503}, nil, ignore500, voteUnhealthy},
+		{"504 с флагом 500 — нездоров", live, &port.HTTPResponse{StatusCode: 504}, nil, ignore500, voteUnhealthy},
+		{"501 с флагом 500 — нездоров", live, &port.HTTPResponse{StatusCode: 501}, nil, ignore500, voteUnhealthy},
+		{"200 с флагом 500 — узел жив", live, &port.HTTPResponse{StatusCode: 200}, nil, ignore500, voteHealthy},
+		// Флаг 500 не прощает отказ соединения и таймаут ответа: это другой флаг.
+		{"отказ соединения с флагом 500 — нездоров", live, nil, errors.New("connection refused"), ignore500, voteUnhealthy},
+		{"таймаут ответа с флагом 500 — нездоров", live, nil, responseTimeout, ignore500, voteUnhealthy},
+		{"оба флага: 500 — воздержаться", live, &port.HTTPResponse{StatusCode: 500}, nil, both, voteAbstain},
+		{"оба флага: таймаут ответа — воздержаться", live, nil, responseTimeout, both, voteAbstain},
+		{"оба флага: 503 — нездоров", live, &port.HTTPResponse{StatusCode: 503}, nil, both, voteUnhealthy},
 	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, classifyUpstream(tt.ctx, tt.resp, tt.lastErr, tt.ignoreTimeouts))
+			assert.Equal(t, tt.want, classifyUpstream(tt.ctx, tt.resp, tt.lastErr, tt.lenient))
 		})
 	}
 }
@@ -296,6 +315,69 @@ func TestSend_TransportError_CountsDespiteFlag(t *testing.T) {
 	uc.Send(context.Background(), in)
 
 	assert.Equal(t, 1, cb.failureCount)
+}
+
+// §119.4: с флагом узла ответ 500 не трогает breaker вовсе — ни отказом, ни
+// успехом — и на всех попытках повтора. Всё остальное прежнее: повторы по
+// retry_count, ответ 500 с телом клиенту, строка журнала со статусом 500.
+func TestSend_InternalError_IgnoredByNodeFlag(t *testing.T) {
+	t.Parallel()
+
+	cb := &stubBreaker{allow: true}
+	logw := &stubLogWriter{}
+	body := []byte(`{"#value":{"text":"Ошибка в запросе"}}`)
+	httpc := &stubHTTPCaller{responses: []*port.HTTPResponse{
+		{StatusCode: 500, Body: body}, {StatusCode: 500, Body: body},
+	}}
+	uc := NewSendUsecase(httpc, logw, cb, logging.NewNoop(), 64<<20)
+
+	in := baseInput()
+	in.RetryCount = 1
+	in.BreakerIgnoreInternalErrors = true
+	out := uc.Send(context.Background(), in)
+
+	assert.Zero(t, cb.failureCount, "ответ 500 не засчитан отказом по настройке узла")
+	assert.Zero(t, cb.successCount, "и не засчитан успехом")
+	assert.Equal(t, 2, httpc.calls, "повторы по retry_count флаг не отменяет")
+	assert.Equal(t, int32(500), out.StatusCode, "клиент получает ответ получателя как есть")
+	assert.Equal(t, body, out.Body)
+	require.Len(t, logw.written, 1)
+	assert.Equal(t, int32(500), logw.written[0].rec.Status, "строка журнала прежняя")
+}
+
+// Флаг §119.4 прощает только 500: 502/503/504 по-прежнему отказ — это признаки
+// того, что получателя за прокси нет или он перегружен. Без флага 500 — отказ,
+// как до §119.
+func TestSend_Upstream5xx_CountsUnlessFlagged500(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		status int32
+		flag   bool
+		want   int
+	}{
+		{"500 без флага", 500, false, 1},
+		{"500 с флагом", 500, true, 0},
+		{"502 с флагом", 502, true, 1},
+		{"503 с флагом", 503, true, 1},
+		{"504 с флагом", 504, true, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cb := &stubBreaker{allow: true}
+			httpc := &stubHTTPCaller{responses: []*port.HTTPResponse{{StatusCode: tt.status}}}
+			uc := NewSendUsecase(httpc, &stubLogWriter{}, cb, logging.NewNoop(), 64<<20)
+
+			in := baseInput()
+			in.BreakerIgnoreInternalErrors = tt.flag
+			uc.Send(context.Background(), in)
+
+			assert.Equal(t, tt.want, cb.failureCount)
+			assert.Zero(t, cb.successCount)
+		})
+	}
 }
 
 // §81.3: политика узла обязана доехать до учёта отказа. Без этого настройка в

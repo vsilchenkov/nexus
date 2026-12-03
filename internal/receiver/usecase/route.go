@@ -330,6 +330,8 @@ func (u *RouteUsecase) buildSendRequest(
 		CircuitBreakerThreshold:   node.CircuitBreakerThreshold,
 		CircuitBreakerCooldownSec: node.CircuitBreakerCooldownSec,
 		BreakerIgnoreTimeouts:     node.BreakerIgnoreTimeouts,
+		// §119.4: ответ 500 вне breaker'а — тоже политика узла в составе запроса.
+		BreakerIgnoreInternalErrors: node.BreakerIgnoreInternalErrors,
 	}, nil
 }
 

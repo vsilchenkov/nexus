@@ -111,7 +111,6 @@ type SendRequest struct {
 	//   - не пишет метрики (§6) и gauge исхода последнего вызова (§41/§52);
 	//   - не персистит статус узла в Redis (§46);
 	//   - не трогает circuit breaker (§9.5/§50.4) — ни Allow, ни Record*.
-	//
 	// Иначе тест конфига по мёртвому адресу покрасил бы живой узел в Down и открыл
 	// его breaker, начав отдавать 503 боевому трафику. Порядок деплоя: Sender → Web
 	// (старый Sender поле проигнорирует и побочку не погасит).
@@ -134,8 +133,14 @@ type SendRequest struct {
 	// выката: Receiver → Sender → Web — старый Sender поле проигнорирует, и флаг
 	// не действует, пока Sender не обновлён.
 	BreakerIgnoreTimeouts bool `protobuf:"varint,34,opt,name=breaker_ignore_timeouts,json=breakerIgnoreTimeouts,proto3" json:"breaker_ignore_timeouts,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// §119.4: ответ получателя со статусом ровно 500 не засчитывается circuit
+	// breaker'у узла (публикации 1С отвечают 500 на ошибку в запросе клиента).
+	// 502/503/504, отказ соединения, DNS и TLS считаются как прежде. Порядок
+	// выката: Receiver → Sender → Web — старый Sender поле проигнорирует, и флаг
+	// не действует, пока Sender не обновлён.
+	BreakerIgnoreInternalErrors bool `protobuf:"varint,35,opt,name=breaker_ignore_internal_errors,json=breakerIgnoreInternalErrors,proto3" json:"breaker_ignore_internal_errors,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *SendRequest) Reset() {
@@ -343,13 +348,22 @@ func (x *SendRequest) GetBreakerIgnoreTimeouts() bool {
 	return false
 }
 
+func (x *SendRequest) GetBreakerIgnoreInternalErrors() bool {
+	if x != nil {
+		return x.BreakerIgnoreInternalErrors
+	}
+	return false
+}
+
 type SendResponse struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	StatusCode int32                  `protobuf:"varint,1,opt,name=status_code,json=statusCode,proto3" json:"status_code,omitempty"`
 	Body       []byte                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
 	Headers    map[string]string      `protobuf:"bytes,3,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Заполняется, если внешний узел не ответил (timeout, dns, и т.п.).
-	// Receiver проксирует это как 502 (или 504, см. timeout).
+	// Заполняется в двух случаях. Внешний узел не ответил (timeout, dns и т.п.):
+	// status_code = 0, и Receiver отвечает клиенту 502 (или 504, см. timeout).
+	// Вызов отбит открытой защитой узла (§9.5): status_code = 503, и Receiver
+	// отдаёт клиенту ответ Sender'а как есть — статус, тело и заголовки (§119.5).
 	Error      string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
 	Attempts   int32  `protobuf:"varint,5,opt,name=attempts,proto3" json:"attempts,omitempty"`
 	DurationMs int32  `protobuf:"varint,6,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
@@ -449,7 +463,7 @@ const file_proto_sender_v1_sender_proto_rawDesc = "" +
 	"\x1cproto/sender/v1/sender.proto\x12\x0fnexus.sender.v1\"?\n" +
 	"\n" +
 	"AuthConfig\x121\n" +
-	"\x14authorization_header\x18\x01 \x01(\tR\x13authorizationHeader\"\x87\b\n" +
+	"\x14authorization_header\x18\x01 \x01(\tR\x13authorizationHeader\"\xcc\b\n" +
 	"\vSendRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tnode_path\x18\x02 \x01(\tR\bnodePath\x12\x1d\n" +
@@ -480,7 +494,8 @@ const file_proto_sender_v1_sender_proto_rawDesc = "" +
 	"\x19circuit_breaker_threshold\x18\x1f \x01(\x05R\x17circuitBreakerThreshold\x12?\n" +
 	"\x1ccircuit_breaker_cooldown_sec\x18  \x01(\x05R\x19circuitBreakerCooldownSec\x12\x1b\n" +
 	"\tteam_slug\x18! \x01(\tR\bteamSlug\x126\n" +
-	"\x17breaker_ignore_timeouts\x18\" \x01(\bR\x15breakerIgnoreTimeouts\x1a:\n" +
+	"\x17breaker_ignore_timeouts\x18\" \x01(\bR\x15breakerIgnoreTimeouts\x12C\n" +
+	"\x1ebreaker_ignore_internal_errors\x18# \x01(\bR\x1bbreakerIgnoreInternalErrors\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb2\x02\n" +

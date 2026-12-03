@@ -50,15 +50,17 @@ func TestNodeRepoStreamFlags_E2E(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, got.SSEDecline)
 	assert.False(t, got.BreakerIgnoreTimeouts)
+	assert.False(t, got.BreakerIgnoreInternalErrors, "§119.4: по умолчанию 500 считается отказом")
 
 	// Включение обоих флагов правкой.
 	on := *got
-	on.SSEDecline, on.BreakerIgnoreTimeouts = true, true
+	on.SSEDecline, on.BreakerIgnoreTimeouts, on.BreakerIgnoreInternalErrors = true, true, true
 	require.NoError(t, nodeUC.Update(ctx, usecase.SystemActor(), &on, defaultTeam))
 	got, err = nodeRepo.Get(ctx, n.ID)
 	require.NoError(t, err)
 	assert.True(t, got.SSEDecline, "sse_decline не сохранился")
 	assert.True(t, got.BreakerIgnoreTimeouts, "breaker_ignore_timeouts не сохранился")
+	assert.True(t, got.BreakerIgnoreInternalErrors, "breaker_ignore_internal_errors не сохранился")
 
 	// Входящий метод без GET: узел и так отвечает на GET отказом §40 — флаг
 	// сбрасывается, чтобы скрытая в форме настройка не действовала молча.
@@ -85,4 +87,5 @@ func TestNodeRepoStreamFlags_E2E(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, got.SSEDecline, "у requestAsync флаг SSE обязан сброситься")
 	assert.True(t, got.BreakerIgnoreTimeouts, "флаг таймаутов применим ко всем типам")
+	assert.True(t, got.BreakerIgnoreInternalErrors, "флаг ответа 500 применим ко всем типам")
 }

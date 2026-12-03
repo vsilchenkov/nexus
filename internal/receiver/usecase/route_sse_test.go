@@ -97,3 +97,23 @@ func TestRoute_BreakerIgnoreTimeoutsForwarded(t *testing.T) {
 		assert.Equal(t, flag, sender.last.GetBreakerIgnoreTimeouts())
 	}
 }
+
+// TestRoute_BreakerIgnoreInternalErrorsForwarded (§119.4): то же для флага
+// «не считать ответ 500 отказом защиты» — sync-путь узнаёт его только из запроса.
+// Флаги независимы: включённый один не включает другой.
+func TestRoute_BreakerIgnoreInternalErrorsForwarded(t *testing.T) {
+	t.Parallel()
+	for _, flag := range []bool{true, false} {
+		node := methodTestNode()
+		node.BreakerIgnoreInternalErrors = flag
+		sender := &capturingSender{}
+		u := NewRouteUsecase(stubNodeReader{node: node}, sender, 5, logging.NewNoop())
+
+		_, err := u.Route(context.Background(), RouteInput{NodePath: node.Path, Method: "POST"})
+
+		require.NoError(t, err)
+		require.NotNil(t, sender.last)
+		assert.Equal(t, flag, sender.last.GetBreakerIgnoreInternalErrors())
+		assert.False(t, sender.last.GetBreakerIgnoreTimeouts(), "флаг таймаутов не задет")
+	}
+}
