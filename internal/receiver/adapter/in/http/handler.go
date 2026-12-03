@@ -248,7 +248,7 @@ func (h *Handler) handleSync(c *gin.Context, rest string) {
 		NodePath: nodePath,
 		Method:   c.Request.Method,
 		Header:   c.Request.Header,
-		Query:    c.Request.URL.Query(),
+		RawQuery: c.Request.URL.RawQuery,
 		Body:     body,
 		ClientIP: clientIP(c.Request),
 		// §101.3: метки узла — только из резолва, см. nodeLabelSetter.
@@ -358,7 +358,7 @@ func (h *Handler) handleCallback(c *gin.Context, rest string) {
 		NodePath:        nodePath,
 		Method:          c.Request.Method,
 		Header:          c.Request.Header,
-		Query:           c.Request.URL.Query(),
+		RawQuery:        c.Request.URL.RawQuery,
 		Body:            body,
 		ClientIP:        clientIP(c.Request),
 		RequireCallback: true,
@@ -398,7 +398,7 @@ func (h *Handler) handleAsync(c *gin.Context, rest string) {
 		NodePath: nodePath,
 		Method:   c.Request.Method,
 		Header:   c.Request.Header,
-		Query:    c.Request.URL.Query(),
+		RawQuery: c.Request.URL.RawQuery,
 		Body:     body,
 		ClientIP: clientIP(c.Request),
 		// §82.3: единственная точка, где флаг ставится — внешний async-эндпоинт.

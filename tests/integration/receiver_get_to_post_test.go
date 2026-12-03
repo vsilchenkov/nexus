@@ -83,13 +83,13 @@ func TestReceiver_GetToPost_QueryForwarded_E2E(t *testing.T) {
 		NodePath: "webhook/sbp-qr",
 		Method:   http.MethodGet,
 		Header:   http.Header{}, // «голый» GET — Content-Type клиент не прислал
-		Query: url.Values{
+		RawQuery: url.Values{
 			"mdOrder":     []string{"e83a0ce3-ce53-7d1d-933e-cbfe044012e9"},
 			"operation":   []string{"deposited"},
 			"orderNumber": []string{"26073931363921449160534"},
 			"status":      []string{"1"},
 			"tag":         []string{"a", "b"},
-		},
+		}.Encode(),
 		Body:     nil,
 		ClientIP: "127.0.0.1",
 	}

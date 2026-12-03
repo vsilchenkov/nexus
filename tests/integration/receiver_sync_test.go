@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"testing"
 	"time"
 
@@ -88,7 +87,6 @@ func TestReceiver_Sync_E2E(t *testing.T) {
 		NodePath: "demo/sync",
 		Method:   "POST",
 		Header:   http.Header{"Content-Type": []string{"application/json"}},
-		Query:    url.Values{},
 		Body:     []byte(`{"hello":"world"}`),
 		ClientIP: "127.0.0.1",
 	})

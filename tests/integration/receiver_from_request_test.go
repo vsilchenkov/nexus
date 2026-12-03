@@ -132,7 +132,6 @@ func TestReceiver_FromRequest_Allowlist_E2E(t *testing.T) {
 		NodePath: "svc/from-request",
 		Method:   "POST",
 		Header:   http.Header{"Content-Type": []string{"application/json"}},
-		Query:    url.Values{},
 		Body:     []byte(`{}`),
 		ClientIP: "127.0.0.1",
 	})
@@ -165,7 +164,7 @@ func fromRequestInput(nodePath, urlBase string) rcv.RouteInput {
 		NodePath: nodePath,
 		Method:   "POST",
 		Header:   http.Header{"Content-Type": []string{"application/json"}},
-		Query:    url.Values{"url_base": {urlBase}},
+		RawQuery: url.Values{"url_base": {urlBase}}.Encode(),
 		Body:     []byte(`{"hello":"world"}`),
 		ClientIP: "127.0.0.1",
 	}

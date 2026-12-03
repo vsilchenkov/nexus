@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -135,7 +134,6 @@ func TestSender_Async_E2E(t *testing.T) {
 		NodePath: "demo/async",
 		Method:   "POST",
 		Header:   http.Header{"Content-Type": []string{"application/json"}},
-		Query:    url.Values{},
 		Body:     []byte(`{"hello":"async"}`),
 		ClientIP: "127.0.0.1",
 	})

@@ -131,17 +131,17 @@ func (u *RouteAsyncUsecase) RouteAsync(ctx context.Context, in RouteInput) (*Rou
 		return nil, domain.ErrNodeNotAsyncIngress
 	}
 
-	if err := CheckIncomingAuth(node, in.Header, in.Query, in.Body); err != nil {
+	if err := CheckIncomingAuth(node, in.Header, in.query(), in.Body); err != nil {
 		return nil, err
 	}
 
 	// Динамическая авторизация / очистка query и body.
 	effHeader := in.Header
-	effQuery := in.Query
+	effQuery := in.query()
 	effBody := in.Body
 	var authHeader string
 	if node.AuthType.IsDynamic() {
-		dyn, derr := BuildDynamicOutgoingAuth(node, in.Header, in.Query, in.Body)
+		dyn, derr := BuildDynamicOutgoingAuth(node, in.Header, effQuery, in.Body)
 		if derr != nil {
 			return nil, derr
 		}
@@ -156,27 +156,31 @@ func (u *RouteAsyncUsecase) RouteAsync(ctx context.Context, in RouteInput) (*Rou
 		}
 	}
 
-	targetURL, cleanQuery, err := ResolveURL(node, effQuery)
+	targetURL, _, err := ResolveURL(node, effQuery)
 	if err != nil {
 		return nil, err
 	}
 	// §39: при path-passthrough приклеиваем хвост входящего пути к целевому URL.
 	targetURL = AppendPathSuffix(targetURL, remainder)
+	// §119.2: строка клиента уходит побайтно, без служебных параметров.
+	fwdQuery := ForwardQuery(node, in.RawQuery)
+	logForwardQuery(u.logger, "route async", node, in.RawQuery, fwdQuery)
 
 	id := uuid.NewString()
 
 	// §83: ответ собирается ДО публикации. При on_error=error отказ обязан
 	// означать «не принято»: 400 на уже лежащее в Kafka сообщение заставил бы
 	// клиента повторить пакет, то есть шина сама порождала бы дубли.
-	// Источники — effBody и cleanQuery, то есть тело и query БЕЗ вырезанных
-	// кред: шаблон не должен возвращать вызывающей стороне её секрет.
-	ack, ackDegraded, err := u.renderAck(node, in, id, remainder, effBody, cleanQuery)
+	// Источники — effBody и разобранная fwdQuery, то есть тело и query БЕЗ
+	// вырезанных кред: шаблон не должен возвращать вызывающей стороне её секрет.
+	// Query шаблона — та же строка, что уйдёт получателю (§119.3).
+	ack, ackDegraded, err := u.renderAck(node, in, id, remainder, effBody, parseQuery(fwdQuery))
 	if err != nil {
 		return nil, err
 	}
 
 	env := BuildEnvelope(id, node, teamSlug, EffectiveOutgoingMethod(node, in.Method), targetURL, authHeader, in.ClientIP, remainder,
-		effHeader, cleanQuery, effBody)
+		effHeader, fwdQuery, effBody)
 	// §32: служебный hop-счётчик в обход allowlist узла. На стороне Sender
 	// заголовок уйдёт во внешний запрос; если цель — снова Receiver, счётчик
 	// продолжит расти и оборвёт петлю.

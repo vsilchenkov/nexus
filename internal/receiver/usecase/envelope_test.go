@@ -2,7 +2,6 @@ package usecase
 
 import (
 	"net/http"
-	"net/url"
 	"testing"
 	"time"
 
@@ -43,7 +42,7 @@ func TestBuildEnvelope_HappyPath(t *testing.T) {
 		"10.0.0.1",
 		"v1/GetParcelsInfo",
 		hdr,
-		url.Values{"limit": []string{"10"}},
+		"limit=10",
 		[]byte(`{"a":1}`),
 	)
 
@@ -89,7 +88,7 @@ func TestBuildEnvelope_EmptyForwardHeaders_OnlyContentType(t *testing.T) {
 		"",
 		"",
 		hdr,
-		nil,
+		"",
 		nil,
 	)
 
@@ -119,7 +118,7 @@ func TestBuildEnvelope_NoContentType_NoQuery(t *testing.T) {
 		"127.0.0.1",
 		"",
 		hdr,
-		nil,
+		"",
 		nil,
 	)
 
@@ -146,17 +145,13 @@ func TestBuildEnvelope_QueryMergedWithExistingURL(t *testing.T) {
 		"",
 		"",
 		http.Header{},
-		url.Values{"extra": []string{"z"}},
+		"extra=z",
 		nil,
 	)
 
 	require.NotNil(t, env)
-	// Порядок не гарантирован — парсим обратно для устойчивой проверки.
-	u, err := url.Parse(env.TargetURL)
-	require.NoError(t, err)
-	got := u.Query()
-	assert.Equal(t, "1", got.Get("already"))
-	assert.Equal(t, "z", got.Get("extra"))
+	// §119.2: query target_url — как в узле, строка клиента — после него.
+	assert.Equal(t, "https://api.example.com/x?already=1&extra=z", env.TargetURL)
 }
 
 // ForwardHeaders — case-insensitive, BuildEnvelope нормализует имя к CanonicalHeaderKey.
@@ -177,7 +172,7 @@ func TestBuildEnvelope_ForwardHeaders_CaseInsensitive(t *testing.T) {
 		"",
 		"",
 		hdr,
-		nil,
+		"",
 		nil,
 	)
 

@@ -8168,3 +8168,22 @@ Handoff по §118 — [handoffs/handoff-20261124-133959.md](../handoffs/handoff
 |---|---|---|
 | ТЗ §119 (повод, контракт строки, флаг 500, ответ открытой защиты, выкат) | ✅ Phase 119.0 | [sections/119-raw-query-and-breaker-500.md](sections/119-raw-query-and-breaker-500.md), индекс [sections/README.md](sections/README.md), сводный [nexus_spec.md](nexus_spec.md); правки §3.4, §4, §9.5, §78.7, §81.2, §107.3, §108.2 |
 | §119.2 пакет `rawquery` — операции над сырой строкой без пересборки | ✅ Phase 119.1 | [rawquery.go](../internal/platform/rawquery/rawquery.go): `Without` (по раскодированному имени, все вхождения, нераскодируемое — как есть, без удалений — та же строка), `With`, `Join`, `AppendTo` (query target_url побайтно), `Sanitize` (только недопустимые в URI байты, в т.ч. `#`; идемпотентна), `MaskValues`, `EncodeValues` (`%20`). Тесты — строки таблицы §119.2 и адреса из жалобы (`Catalog_Услуги?$filter=Code%20eq%20'…'`, `Catalog_Рейсы(guid'…')`, `substringof(…)`), fuzz `FuzzWithout` (паритет разобранного вида) и `FuzzSanitize` (url.Parse без усечения, тот же разбор) |
+| §119.2 Receiver: строка клиента уходит как пришла (sync и async) | ✅ Phase 119.2 | [route.go](../internal/receiver/usecase/route.go): `RouteInput.RawQuery` — единственный источник, `query()`/`parseQuery` — разобранный вид для поиска значений; [urlresolver.go](../internal/receiver/usecase/urlresolver.go): `ForwardQuery` = `Sanitize(Without(raw, serviceQueryParams))` и Debug `logForwardQuery` (имена служебных параметров и длины, без значений); [route_async.go](../internal/receiver/usecase/route_async.go): шаблон ACK получает `parseQuery(fwdQuery)`, конверт — строку ([envelope.go](../internal/receiver/usecase/envelope.go) `BuildEnvelope(…, rawQuery string, …)`); [handler.go](../internal/receiver/adapter/in/http/handler.go) передаёт `c.Request.URL.RawQuery`. `appendQuery` удалён. Тесты: [forward_query_test.go](../internal/receiver/usecase/forward_query_test.go) — строки таблицы §119.2 и адреса жалобы на sync и async, `FuzzForwardQuery` (паритет разобранного вида); integration [receiver_query_passthrough_test.go](../tests/integration/receiver_query_passthrough_test.go) — HTTP → Receiver → gRPC → настоящий Sender (боевой httpclient) → получатель, сверка `r.RequestURI` побайтно; async-конверт исполняет настоящий `AsyncProcessor`. На коде до §119 красный в 10 строках из 12, первая — точный симптом жалобы (`%24filter=Code+eq+%27…%27&%24format=json&%24select=Code`) |
+
+**Неочевидности:**
+
+- **Служебный параметр определяется режимом узла, а не именем.** `SetDefaults` проставляет
+  `url_param_name=url_base` и поле динамической авторизации `token` всем узлам. Поэтому
+  `ForwardQuery` вырезает `url_base` только при `from_request`, а поле авторизации — только при
+  `AuthType.IsDynamic()` и источнике query. Иначе static-узел молча съедал бы `?token=…` и
+  `?url_base=…` клиента (integration-строка «url_base и token у static-узла»).
+- **Разобранный вид для шаблона ответа §83 — `ParseQuery` той же строки, что уходит получателю.**
+  Отдельной очистки нет, поэтому разойтись они не могут: паритет держат `FuzzForwardQuery`,
+  `FuzzWithout` и `FuzzSanitize`. Поиск значений (входящая и исходящая авторизация,
+  `url_param_name`) по-прежнему идёт по разобранному виду, и пары с `;` и битым `%` он, как и
+  прежний `URL.Query()`, не видит — получателю они при этом уходят.
+- **`ResolveURL` пока возвращает `cleanQuery`.** Receiver его больше не использует (`_`), Web
+  dry-run — ещё да; сигнатура упрощается в 119.3.
+- **Красный на старом коде проверен без `git stash`:** временный `git worktree add --detach` на
+  коммите до блока, в него скопирован только новый integration-тест (он ходит по HTTP и от
+  нового поля `RawQuery` не зависит).
