@@ -8158,3 +8158,12 @@ Handoff по §118 — [handoffs/handoff-20261124-133959.md](../handoffs/handoff
 - **Управляющие байты в этом файле.** Ревизия перед 1.42.0 записала в 4.103 настоящие `\n` и NUL
   вместо экранированных «`\r`, `\n`, `\0`»: из-за NUL git считал IMPLEMENTATION.md бинарным, и его
   `diff` не читался. Исправлено; проверка — `grep -c -a -P "\x00" specs/IMPLEMENTATION.md` → 0.
+
+### 4.105 §119 — строка запроса без пересборки, ответ 500 вне защиты узла, ответ открытой защиты
+
+Раздел [119-raw-query-and-breaker-500.md](sections/119-raw-query-and-breaker-500.md).
+Ветка `feature/raw-query-breaker-500` (от `dev`). Миграция `0047`, ключей `config.yml` нет.
+
+| Пункт | Статус | Где |
+|---|---|---|
+| ТЗ §119 (повод, контракт строки, флаг 500, ответ открытой защиты, выкат) | ✅ Phase 119.0 | [sections/119-raw-query-and-breaker-500.md](sections/119-raw-query-and-breaker-500.md), индекс [sections/README.md](sections/README.md), сводный [nexus_spec.md](nexus_spec.md); правки §3.4, §4, §9.5, §78.7, §81.2, §107.3, §108.2 |
