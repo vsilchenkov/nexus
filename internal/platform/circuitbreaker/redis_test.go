@@ -211,3 +211,64 @@ func TestRetryAfter_RedisDown(t *testing.T) {
 	_, err := b.RetryAfter(ctx, "node/a")
 	assert.Error(t, err)
 }
+
+// TestCloseHalfOpen — §119.4: исход, прощённый флагом узла, разрешает
+// половинчато-открытую пробу, но счёт отказов закрытого breaker'а не обнуляет
+// и открытый breaker не закрывает. Повод — стенд §119: проба получила 500 от
+// узла с флагом, воздержание не записало ни успех, ни отказ, и breaker
+// отбивал весь трафик 503 до истечения ключа.
+func TestCloseHalfOpen(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tests := []struct {
+		name         string
+		prepare      func(t *testing.T, b *circuitbreaker.Breaker, srv *miniredis.Miniredis)
+		wantClosed   bool
+		wantState    circuitbreaker.State
+		wantFailures string
+	}{
+		{"закрытый с отказом — счёт не трогается", func(t *testing.T, b *circuitbreaker.Breaker, _ *miniredis.Miniredis) {
+			require.NoError(t, b.RecordFailure(ctx, "node/a", domain.BreakerPolicy{}))
+		}, false, circuitbreaker.StateClosed, "1"},
+		{"открытый — остаётся открытым", func(t *testing.T, b *circuitbreaker.Breaker, _ *miniredis.Miniredis) {
+			require.NoError(t, b.RecordFailure(ctx, "node/a", domain.BreakerPolicy{}))
+			require.NoError(t, b.RecordFailure(ctx, "node/a", domain.BreakerPolicy{}))
+		}, false, circuitbreaker.StateOpen, "2"},
+		{"половинчато открытый — закрывается", func(t *testing.T, b *circuitbreaker.Breaker, srv *miniredis.Miniredis) {
+			require.NoError(t, b.RecordFailure(ctx, "node/a", domain.BreakerPolicy{}))
+			require.NoError(t, b.RecordFailure(ctx, "node/a", domain.BreakerPolicy{}))
+			srv.HSet("circuit:node/a", "opened_at", "0")
+			ok, err := b.Allow(ctx, "node/a")
+			require.NoError(t, err)
+			require.True(t, ok, "первый запрос после паузы — проба")
+		}, true, circuitbreaker.StateClosed, "0"},
+		{"незнакомый ключ — ничего не создаёт", func(*testing.T, *circuitbreaker.Breaker, *miniredis.Miniredis) {}, false, circuitbreaker.StateClosed, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b, srv := newBreaker(t, 2, time.Minute)
+			tt.prepare(t, b, srv)
+
+			closed, err := b.CloseHalfOpen(ctx, "node/a")
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantClosed, closed)
+
+			st, err := b.State(ctx, "node/a")
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantState, st)
+			if tt.wantFailures == "" {
+				assert.False(t, srv.Exists("circuit:node/a"), "ключ не появляется")
+				return
+			}
+			assert.Equal(t, tt.wantFailures, srv.HGet("circuit:node/a", "failures"))
+			if tt.wantClosed {
+				ok, err := b.Allow(ctx, "node/a")
+				require.NoError(t, err)
+				assert.True(t, ok, "после закрытия трафик идёт")
+				assert.Empty(t, srv.HGet("circuit:node/a", "probe"), "счётчик пробы снят")
+			}
+		})
+	}
+}

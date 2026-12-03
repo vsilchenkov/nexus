@@ -103,6 +103,21 @@ end
 return 1
 `)
 
+// closeHalfOpenScript — атомарная часть CloseHalfOpen: закрывает breaker,
+// только если он половинчато открыт. KEYS[1] — hash ключа; ARGV[1] — TTL
+// ключа (мс). Возвращает 1, если закрыл, иначе 0. Проверка и запись одним
+// скриптом: иначе между HGET и HSET breaker мог открыться заново, и
+// закрытие стёрло бы свежее открытие.
+var closeHalfOpenScript = goredis.NewScript(`
+if redis.call("HGET", KEYS[1], "state") ~= "half_open" then
+	return 0
+end
+redis.call("HSET", KEYS[1], "state", "closed", "failures", 0)
+redis.call("HDEL", KEYS[1], "opened_at", "probe")
+redis.call("PEXPIRE", KEYS[1], ARGV[1])
+return 1
+`)
+
 // PolicyProvider — держатель ГЛОБАЛЬНОЙ политики защиты (§98.5).
 //
 // До §98 глобальные порог и пауза были неизменяемым полем, заданным при старте
@@ -214,6 +229,21 @@ func (b *Breaker) RecordSuccess(ctx context.Context, key string) error {
 	pipe.Expire(ctx, k, keyTTL) // авто-чистка
 	_, err := pipe.Exec(ctx)
 	return err
+}
+
+// CloseHalfOpen закрывает breaker, только если он половинчато открыт, и
+// сообщает, закрыл ли (§119.4). Для исхода, который флаг узла прощает (ответ
+// 500 §119.4, таймаут ответа §107.3): получатель на связи, поэтому пробный
+// запрос с таким исходом закрывает защиту — иначе проба не разрешилась бы
+// никогда, и breaker отбивал бы всё 503 до истечения ключа (10 минут). В
+// закрытом и открытом состоянии ничего не меняет: счёт отказов такой исход не
+// обнуляет (в отличие от RecordSuccess).
+func (b *Breaker) CloseHalfOpen(ctx context.Context, key string) (bool, error) {
+	res, err := closeHalfOpenScript.Run(ctx, b.client, []string{Key(key)}, keyTTL.Milliseconds()).Int()
+	if err != nil {
+		return false, fmt.Errorf("close half-open: %w", err)
+	}
+	return res == 1, nil
 }
 
 // RecordFailure инкрементирует счётчик, при достижении порога — open.

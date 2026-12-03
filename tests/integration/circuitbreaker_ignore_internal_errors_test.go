@@ -112,6 +112,18 @@ func TestCircuitBreaker_IgnoreInternalErrors_E2E(t *testing.T) {
 	assert.Equal(t, "application/json; charset=utf-8", out.Headers["Content-Type"])
 	assert.Contains(t, []string{"59", "60"}, out.Headers["Retry-After"], "остаток минутной паузы")
 
+	// Сценарий, найденный на стенде §119: защита уже открыта (500 до включения
+	// флага или 502/503), флаг включили, пауза истекла. Проба получает 500 —
+	// получатель на связи, проба обязана закрыть защиту. До исправления
+	// воздержание не записывало исход, breaker оставался half_open и отбивал
+	// весь трафик 503 до истечения ключа (10 минут).
+	_, err = fx.pool.Exec(ctx, `UPDATE nodes SET breaker_ignore_internal_errors = true WHERE id = $1`, odata.ID)
+	require.NoError(t, err)
+	require.NoError(t, rdb.HSet(ctx, circuitbreaker.Key(circuitbreaker.NodeKey(odata.ID)), "opened_at", "0").Err())
+	send(odata.ID, 1, http.StatusInternalServerError) // проба
+	assert.Equal(t, circuitbreaker.StateClosed, state(odata), "проба с ответом 500 по флагу закрывает защиту")
+	send(odata.ID, 3, http.StatusInternalServerError) // трафик идёт, 503 нет
+
 	send(proxy.ID, 2, http.StatusServiceUnavailable)
 	assert.Equal(t, circuitbreaker.StateOpen, state(proxy), "503 открывает защиту и с флагом 500")
 }

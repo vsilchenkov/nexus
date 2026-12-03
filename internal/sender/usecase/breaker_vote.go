@@ -19,6 +19,11 @@ const (
 	voteHealthy   breakerVote = iota // узел ответил (статус < 500)
 	voteUnhealthy                    // 5xx, наш таймаут, отказ транспорта
 	voteAbstain                      // исход о здоровье узла не говорит ничего
+	// voteExcused — исход прощён флагом узла (§107.3, §119.4): получатель на
+	// связи, но ответил так, что строгий учёт счёл бы это отказом. Счёт отказов
+	// не трогается (как у воздержания), а половинчато-открытая проба таким
+	// исходом закрывается: иначе она не разрешилась бы никогда (§119.4).
+	voteExcused
 )
 
 // breakerLeniency — флаги узла, по которым часть отказов получателя breaker НЕ
@@ -73,8 +78,8 @@ func breakerKey(nodeID, nodePath string) string {
 // будет засчитан приёмнику.
 //
 // lenient — послабления узла (§107.3, §119.4): исходы, которые по флагу узла
-// дают воздержание, а не отказ. Успехом они не считаются намеренно: иначе
-// обнуляли бы счёт настоящих отказов соединения.
+// прощаются (voteExcused), а не считаются отказом. Успехом они не считаются
+// намеренно: иначе обнуляли бы счёт настоящих отказов соединения.
 func classifyUpstream(ctx context.Context, resp *port.HTTPResponse, lastErr error, lenient breakerLeniency) breakerVote {
 	switch {
 	case lastErr == nil && resp != nil && resp.StatusCode < 500:
@@ -90,7 +95,7 @@ func classifyUpstream(ctx context.Context, resp *port.HTTPResponse, lastErr erro
 		// запросе клиента (так отвечают, например, публикации 1С), а не
 		// недоступность. 502/503/504 сюда не попадают: это признаки того, что
 		// получателя за прокси нет или он перегружен, — их флаг не прощает.
-		return voteAbstain
+		return voteExcused
 	case lastErr == nil:
 		return voteUnhealthy // 5xx
 	case ctx.Err() != nil:
@@ -98,7 +103,7 @@ func classifyUpstream(ctx context.Context, resp *port.HTTPResponse, lastErr erro
 	case lenient.IgnoreTimeouts && errors.Is(lastErr, port.ErrResponseTimeout):
 		// §107.3: узел медленный по природе — получатель на связи, просто не
 		// уложился в срок. Таймаут соединения сюда не попадает (нет метки).
-		return voteAbstain
+		return voteExcused
 	case errors.Is(lastErr, context.DeadlineExceeded):
 		// Наш per-node timeout_ms: узел не уложился в собственный срок — это счёт
 		// к нему. Исключение по флагу узла — ветка выше (§107.3).
@@ -133,13 +138,21 @@ func (u *SendUsecase) voteBreaker(ctx context.Context, in SendInput, resp *port.
 	if vote == voteAbstain {
 		// Ни RecordFailure, ни RecordSuccess: поток обрывов не должен ни открывать
 		// breaker живого приёмника, ни удерживать закрытым breaker мёртвого.
-		u.logAbstain(ctx, in, lastErr, rec)
+		u.logger.Debug("send: parent context died, breaker vote abstained",
+			u.logger.Str("id", in.ID),
+			u.logger.Str("node", in.NodePath),
+			u.logger.Int("duration_ms", int(rec.Duration)),
+			u.logger.Err(ctx.Err()))
 		return
 	}
 
 	bookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), breakerBookkeepingTimeout)
 	defer cancel()
 
+	if vote == voteExcused {
+		u.excuseOutcome(bookCtx, in, lastErr, rec)
+		return
+	}
 	if vote == voteHealthy {
 		if err := u.cb.RecordSuccess(bookCtx, breakerKey(in.NodeID, in.NodePath)); err != nil {
 			// §51.9: сбой учёта раньше гасился в «_» и был невидим полностью.
@@ -170,32 +183,33 @@ func (u *SendUsecase) voteBreaker(ctx context.Context, in SendInput, resp *port.
 		u.logger.Str("reason", rec.Reason))
 }
 
-// logAbstain — след воздержания на debug (§51.9). Причин три, и они
-// различаются однозначно: при мёртвом родителе воздерживаются всегда; при живом
-// воздержаться мог только флаг узла — ответ 500 (§119.4, ответ пришёл, ошибки
-// вызова нет) либо таймаут ответа (§107.3, ошибка вызова есть).
-func (u *SendUsecase) logAbstain(ctx context.Context, in SendInput, lastErr error, rec *domain.LogRecord) {
-	if ctx.Err() == nil && lastErr == nil {
-		u.logger.Debug("send: upstream 500 not counted by node setting, breaker vote abstained",
+// excuseOutcome — учёт исхода, прощённого флагом узла (voteExcused): счёт
+// отказов не трогается, но если breaker половинчато открыт — закрывается
+// (§119.4). Без этого пробный запрос с прощённым исходом не записывал ни успех,
+// ни отказ, и breaker оставался в half_open, отбивая весь трафик узла 503 до
+// истечения ключа — найдено на стенде §119: проба получила 500 от узла с флагом.
+//
+// Причины две и различаются однозначно: ответ пришёл (ошибки вызова нет) —
+// это 500 по флагу §119.4; иначе — таймаут ответа по флагу §107.3.
+func (u *SendUsecase) excuseOutcome(ctx context.Context, in SendInput, lastErr error, rec *domain.LogRecord) {
+	what := "upstream 500"
+	if lastErr != nil {
+		what = "response timeout"
+	}
+	closed, err := u.cb.CloseHalfOpen(ctx, breakerKey(in.NodeID, in.NodePath))
+	if err != nil {
+		u.logger.Debug("send: "+what+" not counted by node setting, half-open check failed",
 			u.logger.Str("id", in.ID),
 			u.logger.Str("node", in.NodePath),
-			u.logger.Int("status", int(rec.Status)),
-			u.logger.Int("duration_ms", int(rec.Duration)))
+			u.logger.Err(err))
 		return
 	}
-	if ctx.Err() == nil {
-		u.logger.Debug("send: response timeout not counted by node setting, breaker vote abstained",
-			u.logger.Str("id", in.ID),
-			u.logger.Str("node", in.NodePath),
-			u.logger.Int("duration_ms", int(rec.Duration)),
-			u.logger.Str("reason", rec.Reason))
-		return
-	}
-	u.logger.Debug("send: parent context died, breaker vote abstained",
+	u.logger.Debug("send: "+what+" not counted by node setting",
 		u.logger.Str("id", in.ID),
 		u.logger.Str("node", in.NodePath),
+		u.logger.Int("status", int(rec.Status)),
 		u.logger.Int("duration_ms", int(rec.Duration)),
-		u.logger.Err(ctx.Err()))
+		u.logger.Any("half_open_probe_closed", closed))
 }
 
 // breakerOpenBody — тело ответа клиенту, которого отбила открытая защита

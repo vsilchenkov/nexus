@@ -258,6 +258,7 @@ func (b *countingBreaker) RecordFailure(context.Context, string, domain.BreakerP
 	return nil
 }
 func (*countingBreaker) RetryAfter(context.Context, string) (time.Duration, error) { return 0, nil }
+func (*countingBreaker) CloseHalfOpen(context.Context, string) (bool, error)       { return false, nil }
 
 // TestServer_Send_BreakerIgnoreTimeoutsReachesUsecase (§107.3): sync-путь узел
 // из БД не читает — флаг приезжает полем 34 запроса. Потерянный маппинг сделал

@@ -225,7 +225,7 @@ func TestClassifyUpstream(t *testing.T) {
 
 		// §107.3: флаг узла «не считать таймаут отказом защиты».
 		{"таймаут ответа без флага — нездоров", live, nil, responseTimeout, breakerLeniency{}, voteUnhealthy},
-		{"таймаут ответа с флагом — воздержаться", live, nil, responseTimeout, ignoreTO, voteAbstain},
+		{"таймаут ответа с флагом — прощён", live, nil, responseTimeout, ignoreTO, voteExcused},
 		// Без метки — таймаут на подключении (DNS, dial, TLS): получателя, может
 		// быть, нет. Флаг его не прощает — ровно то, что §80.5 требует оставить.
 		{"таймаут подключения с флагом — нездоров", live, nil, context.DeadlineExceeded, ignoreTO, voteUnhealthy},
@@ -234,7 +234,7 @@ func TestClassifyUpstream(t *testing.T) {
 		{"2xx с флагом — узел жив", live, &port.HTTPResponse{StatusCode: 200}, nil, ignoreTO, voteHealthy},
 		// §119.4: флаг узла «не считать ответ 500 отказом защиты» — ровно 500.
 		{"500 без флага — нездоров", live, &port.HTTPResponse{StatusCode: 500}, nil, breakerLeniency{}, voteUnhealthy},
-		{"500 с флагом — воздержаться", live, &port.HTTPResponse{StatusCode: 500}, nil, ignore500, voteAbstain},
+		{"500 с флагом — прощён", live, &port.HTTPResponse{StatusCode: 500}, nil, ignore500, voteExcused},
 		{"502 с флагом 500 — нездоров", live, &port.HTTPResponse{StatusCode: 502}, nil, ignore500, voteUnhealthy},
 		{"503 с флагом 500 — нездоров", live, &port.HTTPResponse{StatusCode: 503}, nil, ignore500, voteUnhealthy},
 		{"504 с флагом 500 — нездоров", live, &port.HTTPResponse{StatusCode: 504}, nil, ignore500, voteUnhealthy},
@@ -243,9 +243,11 @@ func TestClassifyUpstream(t *testing.T) {
 		// Флаг 500 не прощает отказ соединения и таймаут ответа: это другой флаг.
 		{"отказ соединения с флагом 500 — нездоров", live, nil, errors.New("connection refused"), ignore500, voteUnhealthy},
 		{"таймаут ответа с флагом 500 — нездоров", live, nil, responseTimeout, ignore500, voteUnhealthy},
-		{"оба флага: 500 — воздержаться", live, &port.HTTPResponse{StatusCode: 500}, nil, both, voteAbstain},
-		{"оба флага: таймаут ответа — воздержаться", live, nil, responseTimeout, both, voteAbstain},
+		{"оба флага: 500 — прощён", live, &port.HTTPResponse{StatusCode: 500}, nil, both, voteExcused},
+		{"оба флага: таймаут ответа — прощён", live, nil, responseTimeout, both, voteExcused},
 		{"оба флага: 503 — нездоров", live, &port.HTTPResponse{StatusCode: 503}, nil, both, voteUnhealthy},
+		// Флаг не перекрывает смерть родителя: ответа никто не ждёт — воздержание.
+		{"клиент ушёл с флагами — воздержаться", dead, nil, context.Canceled, both, voteAbstain},
 	}
 
 	for _, tt := range tests {
@@ -282,6 +284,7 @@ func TestSend_ResponseTimeout_IgnoredByNodeFlag(t *testing.T) {
 
 	assert.Zero(t, cb.failureCount, "таймаут ответа не засчитан отказом по настройке узла")
 	assert.Zero(t, cb.successCount, "и не засчитан успехом")
+	assert.Equal(t, 1, cb.closeHalfOpenCount, "но пробу половинчато-открытой защиты разрешает")
 	assert.True(t, out.Timeout, "клиент по-прежнему получает 504")
 	assert.False(t, out.ParentGone, "исход узла записывается: статус узла флаг не меняет")
 	require.Len(t, logw.written, 1)
@@ -338,6 +341,7 @@ func TestSend_InternalError_IgnoredByNodeFlag(t *testing.T) {
 
 	assert.Zero(t, cb.failureCount, "ответ 500 не засчитан отказом по настройке узла")
 	assert.Zero(t, cb.successCount, "и не засчитан успехом")
+	assert.Equal(t, 1, cb.closeHalfOpenCount, "но пробу половинчато-открытой защиты разрешает")
 	assert.Equal(t, 2, httpc.calls, "повторы по retry_count флаг не отменяет")
 	assert.Equal(t, int32(500), out.StatusCode, "клиент получает ответ получателя как есть")
 	assert.Equal(t, body, out.Body)

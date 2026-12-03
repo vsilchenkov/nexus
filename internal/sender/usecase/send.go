@@ -104,6 +104,10 @@ type CircuitBreaker interface {
 	// RetryAfter — остаток паузы открытого breaker'а до пробного запроса
 	// (§119.5); 0 — пауза истекла или проба уже выдана.
 	RetryAfter(ctx context.Context, key string) (time.Duration, error)
+	// CloseHalfOpen закрывает breaker, только если он половинчато открыт:
+	// исход, прощённый флагом узла, разрешает пробу, не трогая счёт отказов
+	// (§119.4). Возвращает, закрыл ли.
+	CloseHalfOpen(ctx context.Context, key string) (bool, error)
 }
 
 // noopBreaker используется, если CB отключён (cfg-зависимость не настроена).
@@ -115,6 +119,7 @@ func (noopBreaker) RecordFailure(context.Context, string, domain.BreakerPolicy) 
 	return nil
 }
 func (noopBreaker) RetryAfter(context.Context, string) (time.Duration, error) { return 0, nil }
+func (noopBreaker) CloseHalfOpen(context.Context, string) (bool, error)       { return false, nil }
 
 // HostResolver — неблокирующий lookup PTR-имени клиента (§67, колонка
 // client_host). Контракт: значение возвращается МГНОВЕННО из кеша или "";

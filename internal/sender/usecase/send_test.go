@@ -104,6 +104,8 @@ type stubBreaker struct {
 	// §119.5: остаток паузы для Retry-After и ошибка его чтения.
 	retryAfter    time.Duration
 	retryAfterErr error
+	// §119.4: вызовы CloseHalfOpen — исход, прощённый флагом узла.
+	closeHalfOpenCount int
 }
 
 func (b *stubBreaker) Allow(_ context.Context, key string) (bool, error) {
@@ -127,6 +129,11 @@ func (b *stubBreaker) RecordFailure(ctx context.Context, key string, p domain.Br
 func (b *stubBreaker) RetryAfter(_ context.Context, key string) (time.Duration, error) {
 	b.keys = append(b.keys, key)
 	return b.retryAfter, b.retryAfterErr
+}
+func (b *stubBreaker) CloseHalfOpen(_ context.Context, key string) (bool, error) {
+	b.closeHalfOpenCount++
+	b.keys = append(b.keys, key)
+	return false, nil
 }
 
 func baseInput() SendInput {

@@ -8174,6 +8174,7 @@ Handoff по §118 — [handoffs/handoff-20261124-133959.md](../handoffs/handoff
 | §119.4 флаг ответа 500: интерфейс | ✅ Phase 119.5 | [NodeSettings.tsx](../web-ui/src/pages/NodeSettings.tsx): переключатель «Не считать ответ 500 отказом защиты» сразу под флагом §107.3 в карточке «Куда перенаправить», у всех типов узлов; подсказка под ним — две фразы без упоминания 1С (`node.form.breaker_ignore_internal_errors_hint`), развёрнутая — в `LabelHint` (`node.help.breaker_ignore_internal_errors`). [ConfigTab.tsx](../web-ui/src/components/node/ConfigTab.tsx): строка «Ответ 500 и защита — не открывает защиту» только при включённом флаге. Тип узла — [client.ts](../web-ui/src/api/client.ts). Тексты «5xx по-прежнему считаются» поправлены в `node.help.circuit_breaker_threshold`, `node.help.breaker_ignore_timeouts`, `settings.general.breaker_threshold_hint` и godoc `SenderCircuitBreakerConfig` ([config.go](../internal/platform/config/config.go)). Тесты: [NodeSettings.streamflags.test.tsx](../web-ui/src/pages/NodeSettings.streamflags.test.tsx) (значение узла, уход в PUT, у async-узла переключатель есть), [ConfigTab.test.tsx](../web-ui/src/components/node/ConfigTab.test.tsx) (строка только при флаге, независимо от флага таймаутов). Бандл `index-BBI8XjXV.js` |
 | §119.5 ответ открытой защиты: тело и `Retry-After` | ✅ Phase 119.6 | [redis.go](../internal/platform/circuitbreaker/redis.go): `Breaker.RetryAfter` — остаток паузы; чтение вынесено в общий `cooldownLeft`, на нём же `IsOpen` (источник один — «открыт» и «сколько ждать» не расходятся). Интерфейс `CircuitBreaker` и `noopBreaker` в [send.go](../internal/sender/usecase/send.go); ветка открытой защиты отдаёт `{"error":"circuit breaker open"}`, `Content-Type: application/json; charset=utf-8` и `Retry-After` ([breaker_vote.go](../internal/sender/usecase/breaker_vote.go) `breakerOpenHeaders`, `retryAfterSeconds`: вверх до секунд, минимум 1; ошибка Redis — без заголовка, Debug). Статус 503 и `Error` прежние. Receiver: тело `upstream unavailable` получает `Content-Type` ([route.go](../internal/receiver/usecase/route.go)); описание 503 в Swagger Receiver'а. Тесты: `TestRetryAfter`/`_RedisDown` (miniredis: свежий, 37 с из 60, истёкший, half_open, ключ без `cooldown_ns`), `TestSend_CircuitBreakerOpen_RetryAfter` (22,1 с → 23, 0 → 1, ошибка Redis → без заголовка), `TestHandleSync_BreakerOpenResponseForwarded` (Receiver доносит тело и `Retry-After` клиенту), `TestRoute_UpstreamNoResponse_StatusMapping` (`Content-Type`), integration `TestCircuitBreaker_IgnoreInternalErrors_E2E` (`Retry-After` из настоящего Redis) |
 | §119.7 выкат и откат | ✅ Phase 119.7 | [CHANGELOG.md](../CHANGELOG.md) `[Unreleased]`: строка «Откат: 1 миграция (0047)…» (`rollback_info.py v1.42.1 HEAD`), Fixed — строка запроса, Added — флаг, Changed — ответ открытой защиты и формат `parameters`. [DEPLOYMENT.md](../DEPLOYMENT.md) §9.1.14 (миграция и порядок — с Phase 119.4; поведение без настройки: строка запроса, `parameters` и маски §95, ответ 503) и строка `0047` в §10.6 |
+| §119.4 проба с прощённым исходом (стенд) | ✅ Phase 119.8 | [redis.go](../internal/platform/circuitbreaker/redis.go): `Breaker.CloseHalfOpen` (Lua `closeHalfOpenScript`); [breaker_vote.go](../internal/sender/usecase/breaker_vote.go): вердикт `voteExcused`, `excuseOutcome`; тесты `TestCloseHalfOpen`, `TestClassifyUpstream`, `TestSend_*_IgnoredByNodeFlag`, integration [circuitbreaker_ignore_internal_errors_test.go](../tests/integration/circuitbreaker_ignore_internal_errors_test.go) (проба 500 при флаге закрывает защиту) |
 
 **Неочевидности:**
 
@@ -8199,7 +8200,7 @@ Handoff по §118 — [handoffs/handoff-20261124-133959.md](../handoffs/handoff
 - **Флаг §119.4 прощает ровно 500, и только при пришедшем ответе.** Ветка стоит до «5xx → отказ» и
   требует `lastErr == nil`: таймаут, отказ соединения, DNS и TLS этот флаг не трогает (таймаут ответа —
   отдельный флаг §107.3). 502/503/504 остаются отказом намеренно: это признаки отсутствующего за
-  прокси или перегруженного получателя. Воздержание, а не успех — как у §107.3: успех обнулял бы счёт
+  прокси или перегруженного получателя. «Прощён» (`voteExcused`), а не успех — как у §107.3: успех обнулял бы счёт
   настоящих отказов. Повторы по `retry_count`, бейдж узла, строка журнала и ответ клиенту от флага не
   зависят.
 - **Порядок выката Receiver → Sender для флага не критичен, но значим.** Старый Receiver поле 35 не
@@ -8220,3 +8221,22 @@ Handoff по §118 — [handoffs/handoff-20261124-133959.md](../handoffs/handoff
 - **Красный на старом коде проверен без `git stash`:** временный `git worktree add --detach` на
   коммите до блока, в него скопирован только новый integration-тест (он ходит по HTTP и от
   нового поля `RawQuery` не зависит).
+- **Прощённый исход закрывает полуоткрытую пробу (найдено на стенде, Phase 119.8).** Прежнее
+  «воздержание» по флагу не записывало исход пробы вовсе: защита открылась до включения флага (или
+  флаг включили на открытой защите), проба получает 500 — голоса нет, в Redis остаются
+  `state=half_open` и `probe>=1`, и `Allow` отбивает весь трафик узла 503 до истечения ключа
+  (`keyTTL`, 10 минут от последнего отказа). Тот же дефект с v1.39.0 был у флага §107.3 (проба с
+  таймаутом ответа). Поэтому у флагов свой вердикт `voteExcused`, отдельный от §81-воздержания:
+  `CloseHalfOpen` закрывает breaker **только** из `half_open` (Lua, атомарно — иначе между чтением
+  и записью защита могла открыться заново). Счёт закрытого breaker'а не трогается — `RecordSuccess`
+  здесь не годится, он обнулял бы настоящие отказы; открытый breaker не закрывается — пробу он ещё
+  не выдал. Регрессия — integration-шаг «флаг включён на открытой защите»: на старом коде проба
+  оставляет `half_open` и следующий запрос получает 503.
+- **Граница: §81-воздержание во время пробы по-прежнему держит `half_open` до истечения ключа.**
+  Если пробный запрос оборвал клиент (умер родительский контекст), голоса нет, а `probe` уже выдан —
+  остальные запросы отбиваются до TTL ключа. Так было и до §119; закрывать защиту здесь нельзя
+  (получатель не ответил), а снимать `probe` — отдельная задача §81, в §119 не входит.
+- **Отбитый запрос стоит лишнего чтения Redis.** `RetryAfter` — второй HMGET после отказа `Allow`,
+  и в async-пути тоже (заголовки ответа там никто не читает). Это один round-trip на запрос, который
+  и так не доставляется; объединять его с `Allow` в один скрипт ради экономии не стали, чтобы не
+  менять контракт `Allow`.
