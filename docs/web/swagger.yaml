@@ -1161,8 +1161,8 @@ definitions:
         type: string
       params_override:
         description: |-
-          ParamsOverride — query-строка ("a=1&b=2") вместо параметров оригинала;
-          null = взять из лога, "" = replay без параметров.
+          ParamsOverride — query-строка ("a=1&b=2") вместо параметров оригинала,
+          уходит как есть (§119.3); null = взять из лога, "" = replay без параметров.
         type: string
       sync_override:
         type: boolean
@@ -5573,7 +5573,7 @@ paths:
           schema:
             $ref: '#/definitions/nexus_internal_web_usecase.ReplayResult'
         "400":
-          description: bad params_override / too old failure
+          description: too old failure
           schema:
             $ref: '#/definitions/internal_web_adapter_in_http.ErrorResponse'
         "404":

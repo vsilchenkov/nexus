@@ -14,6 +14,7 @@ import (
 
 	"nexus/internal/domain"
 	"nexus/internal/platform/logging"
+	"nexus/internal/platform/rawquery"
 	rcv "nexus/internal/receiver/usecase"
 	"nexus/internal/web/usecase/port"
 	senderv1 "nexus/proto/sender/v1"
@@ -171,7 +172,7 @@ func (u *DryRunUsecase) Run(ctx context.Context, actor Actor, req DryRunRequest)
 
 	// 2. Outgoing auth + cleanup query/headers/body.
 	effHeaders := cloneHeader(req.Headers)
-	effQuery := cloneValues(req.Query)
+	effQuery := req.Query // только для поиска url_param_name: ResolveURL её не меняет
 	effBody := req.Body
 	var authHeader string
 	var authErr error
@@ -207,7 +208,7 @@ func (u *DryRunUsecase) Run(ctx context.Context, actor Actor, req DryRunRequest)
 	})
 
 	// 3. URL resolve.
-	target, cleanQuery, urlErr := rcv.ResolveURL(req.Node, effQuery)
+	target, urlErr := rcv.ResolveURL(req.Node, effQuery)
 	if urlErr != nil {
 		rep.Steps = append(rep.Steps, DryRunStep{
 			Name: "url.resolve", Status: "failed", Message: urlErr.Error(),
@@ -226,12 +227,16 @@ func (u *DryRunUsecase) Run(ctx context.Context, actor Actor, req DryRunRequest)
 		tail = ""
 	}
 	target = rcv.AppendPathSuffix(target, tail)
-	finalURL := appendQueryToURL(target, cleanQuery)
+	// §119.3: параметры теста приходят парами, строку из них собирает
+	// EncodeValues так, как её прислал бы аккуратный клиент (пробел — %20, не
+	// «+»). Дальше — тот же ForwardQuery, что у боевого трафика.
+	fwdQuery := rcv.ForwardQuery(req.Node, rawquery.EncodeValues(req.Query))
+	finalURL := rawquery.AppendTo(target, fwdQuery)
 	// displayURL — URL для отчёта: если входящая креда автоподставлена в query
 	// (§55.6), её значение в URL маскируется. В реальный вызов уходит finalURL.
 	displayURL := finalURL
 	if authFilled && authPres.Source == domain.IncomingAuthSourceQuery {
-		displayURL = maskQueryParam(finalURL, authPres.Field)
+		displayURL = rawquery.AppendTo(target, rawquery.MaskValues(fwdQuery, authPres.Field, "***"))
 	}
 	rep.Steps = append(rep.Steps, DryRunStep{
 		Name: "url.resolve", Status: "ok", Message: displayURL,
@@ -449,23 +454,6 @@ func (u *DryRunUsecase) autofillIncomingAuth(node *domain.Node, h http.Header, q
 	return pres, true
 }
 
-// maskQueryParam возвращает URL с замаскированным значением параметра param
-// (`***`). Нужен, чтобы автоподставленная входящая креда из query-источника не
-// утекла открытым текстом в отчёт (в реальный вызов уходит настоящий URL).
-func maskQueryParam(raw, param string) string {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return raw
-	}
-	q := parsed.Query()
-	if !q.Has(param) {
-		return raw
-	}
-	q.Set(param, "***")
-	parsed.RawQuery = q.Encode()
-	return parsed.String()
-}
-
 // maskAuthMap — копия заголовков ответа с маскированной авторизацией: эхо
 // внешнего узла не должно светить креды в отчёте.
 func maskAuthMap(h map[string]string) map[string]string {
@@ -511,32 +499,6 @@ func cloneHeader(h http.Header) http.Header {
 		out[k] = append([]string(nil), v...)
 	}
 	return out
-}
-
-func cloneValues(v url.Values) url.Values {
-	out := make(url.Values, len(v))
-	for k, vv := range v {
-		out[k] = append([]string(nil), vv...)
-	}
-	return out
-}
-
-func appendQueryToURL(target string, q url.Values) string {
-	if len(q) == 0 {
-		return target
-	}
-	parsed, err := url.Parse(target)
-	if err != nil {
-		return target
-	}
-	existing := parsed.Query()
-	for k, vv := range q {
-		for _, v := range vv {
-			existing.Add(k, v)
-		}
-	}
-	parsed.RawQuery = existing.Encode()
-	return parsed.String()
 }
 
 // maskAuthHeader заменяет всё, что после "Basic "/"Bearer ", на ***.

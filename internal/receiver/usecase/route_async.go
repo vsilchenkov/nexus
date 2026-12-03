@@ -156,7 +156,7 @@ func (u *RouteAsyncUsecase) RouteAsync(ctx context.Context, in RouteInput) (*Rou
 		}
 	}
 
-	targetURL, _, err := ResolveURL(node, effQuery)
+	targetURL, err := ResolveURL(node, effQuery)
 	if err != nil {
 		return nil, err
 	}

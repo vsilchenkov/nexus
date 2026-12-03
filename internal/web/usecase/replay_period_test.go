@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"net/url"
 	"testing"
 	"time"
 
@@ -174,7 +175,8 @@ type failOnceDispatcher struct {
 }
 
 func (d *failOnceDispatcher) Dispatch(_ context.Context, req port.DispatchRequest) (*port.DispatchResponse, error) {
-	if req.Query.Get(domain.ReplayOfParam) == d.failFor {
+	q, _ := url.ParseQuery(req.RawQuery) // строка собрана шиной — разбирается целиком
+	if q.Get(domain.ReplayOfParam) == d.failFor {
 		return nil, errors.New("upstream refused")
 	}
 	return &port.DispatchResponse{StatusCode: 200, Body: []byte(`{"ok":true}`)}, nil

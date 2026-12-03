@@ -286,7 +286,7 @@ func (w *PullerWorker) handleDelivery(ctx context.Context, msg RMQDelivery) {
 
 // buildPayload формирует Kafka-envelope из AMQP-сообщения (§27.3).
 func (w *PullerWorker) buildPayload(msg RMQDelivery, id string) ([]byte, error) {
-	targetURL, _, err := ResolveURL(w.node, nil)
+	targetURL, err := ResolveURL(w.node, nil)
 	if err != nil {
 		return nil, err
 	}

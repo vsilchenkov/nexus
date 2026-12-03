@@ -131,7 +131,7 @@ func TestReplay_HappyPath(t *testing.T) {
 		t.Fatalf("status: %d", res.StatusCode)
 	}
 	// Маркер __replay_of должен попасть в query.
-	q, _ := url.ParseQuery(disp.gotReq.Query.Encode())
+	q, _ := url.ParseQuery(disp.gotReq.RawQuery) // разбор только для проверки
 	if q.Get("__replay_of") != "log1" {
 		t.Fatalf("missing __replay_of marker; got query=%v", q)
 	}
@@ -351,8 +351,8 @@ func TestReplay_GETWithoutBody_Allowed(t *testing.T) {
 	if len(disp.gotReq.Body) != 0 {
 		t.Fatalf("GET replay must dispatch empty body, got %q", disp.gotReq.Body)
 	}
-	if disp.gotReq.Query.Get("key") != "abc" {
-		t.Fatalf("original params must be preserved, got %v", disp.gotReq.Query)
+	if disp.gotReq.RawQuery != "key=abc&__replay_of=log1" {
+		t.Fatalf("original params must be preserved, got %q", disp.gotReq.RawQuery)
 	}
 }
 
@@ -393,15 +393,9 @@ func TestReplay_ParamsOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replay: %v", err)
 	}
-	q := disp.gotReq.Query
-	if q.Get("a") != "1" || q.Get("b") != "two" {
-		t.Fatalf("override params lost: %v", q)
-	}
-	if q.Get("old") != "" {
-		t.Fatalf("original params must be replaced by override: %v", q)
-	}
-	if q.Get("__replay_of") != "log1" {
-		t.Fatalf("__replay_of must survive override: %v", q)
+	// Override вытесняет оригинал целиком, __replay_of — в конце (§119.3).
+	if got := disp.gotReq.RawQuery; got != "a=1&b=two&__replay_of=log1" {
+		t.Fatalf("override must replace original params as is, got %q", got)
 	}
 }
 
@@ -421,9 +415,8 @@ func TestReplay_ParamsOverride_Empty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replay: %v", err)
 	}
-	q := disp.gotReq.Query
-	if len(q) != 1 || q.Get("__replay_of") != "log1" {
-		t.Fatalf("empty override must leave only __replay_of, got %v", q)
+	if got := disp.gotReq.RawQuery; got != "__replay_of=log1" {
+		t.Fatalf("empty override must leave only __replay_of, got %q", got)
 	}
 }
 
@@ -564,7 +557,7 @@ func TestReplay_UseNodeAuth_IncomingTokenQuery_AutofillsParam(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replay: %v", err)
 	}
-	if got := disp.gotReq.Query.Get("token"); got != "sec-token" {
+	if got := disp.gotReq.RawQuery; got != "token=sec-token&__replay_of=log1" {
 		t.Fatalf("incoming query token must be autofilled, got %q", got)
 	}
 	if _, ok := disp.gotReq.Headers["Authorization"]; ok {
@@ -616,24 +609,82 @@ func TestReplay_CustomAuth_WinsOverAutofill(t *testing.T) {
 	}
 }
 
-// TestReplay_ParamsOverride_Invalid: кривой query-override — явная 400-ошибка,
-// dispatch не вызывается (в отличие от мусора в логе, который глотается).
-func TestReplay_ParamsOverride_Invalid(t *testing.T) {
+// TestReplay_ParametersAsIs — §119.3: повтор берёт parameters журнала как есть
+// (адреса из жалобы MCP и таблицы §119.2), прежний __replay_of заменяется
+// свежим в конце, входящая query-креда узла ставится тем же способом. Красный
+// на коде до §119: повтор пересобирал строку url.Values.Encode() —
+// «%24filter=Code+eq+%27…%27», ключи по алфавиту, «wsdl=», без пары с «;».
+func TestReplay_ParametersAsIs(t *testing.T) {
+	t.Parallel()
+
+	const complaint = "$filter=Code%20eq%20'NEXUS-TEST-20261203-184127'&$select=Code&$format=json"
+	tokenNode := func(n *domain.Node) {
+		n.IncomingAuthType, n.IncomingAuthCredentials = domain.IncomingAuthTypeToken, "sec-token"
+		n.IncomingAuthDynamicSource, n.IncomingAuthDynamicField = domain.IncomingAuthSourceQuery, "token"
+	}
+	override := func(s string) *string { return &s }
+	tests := []struct {
+		name     string
+		mut      func(*domain.Node)
+		params   string
+		override *string
+		want     string
+	}{
+		{"запрос из жалобы MCP — побайтно", nil, complaint, nil, complaint + "&__replay_of=log1"},
+		{"прежний __replay_of заменяется свежим в конце", nil, "__replay_of=old&" + complaint, nil,
+			complaint + "&__replay_of=log1"},
+		{"?wsdl и пара с «;» не теряются", nil, "wsdl&$expand=X($select=a;$top=1)", nil,
+			"wsdl&$expand=X($select=a;$top=1)&__replay_of=log1"},
+		{"порядок параметров сохраняется", nil, "b=2&a=1", nil, "b=2&a=1&__replay_of=log1"},
+		{"запись до §119 уходит как записана (119.8)", nil, "%24filter=Code+eq+%27A%27", nil,
+			"%24filter=Code+eq+%27A%27&__replay_of=log1"},
+		{"override из окна: «?» срезается, пробел кодируется", nil, complaint,
+			override("?$filter=Code eq 'A'"), "$filter=Code%20eq%20'A'&__replay_of=log1"},
+		{"query-креда узла заменяет записанную, в конце", tokenNode, "token=***&" + complaint, nil,
+			complaint + "&token=sec-token&__replay_of=log1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			node := &domain.Node{ID: "n1", Path: "demo/x", Status: domain.NodeStatusEnabled, ClickHouseTable: "t.t"}
+			if tt.mut != nil {
+				tt.mut(node)
+			}
+			log := &domain.LogRecord{
+				ID: "log1", Request: `{"a":1}`, DateRequest: time.Now(), Done: true, Parameters: tt.params,
+			}
+			disp := &stubDispatcher{}
+			uc := newReplayUC(node, log, disp)
+
+			_, err := uc.Replay(context.Background(), SystemActor(), "log1", "n1", "", ReplayOptions{
+				UseNodeAuth: true, ParamsOverride: tt.override,
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, disp.gotReq.RawQuery)
+		})
+	}
+}
+
+// TestReplay_ParamsOverride_Unparsable: строка, которую не разобрать
+// url.ParseQuery (битый «%», пара с «;»), уходит как есть (§119.3). До §119 это
+// был отказ 400 «replay.bad_params», а пара с «;» из журнала молча терялась.
+func TestReplay_ParamsOverride_Unparsable(t *testing.T) {
 	t.Parallel()
 	node := &domain.Node{ID: "n1", Path: "demo/x", Status: domain.NodeStatusEnabled, ClickHouseTable: "t.t"}
 	log := &domain.LogRecord{ID: "log1", Request: `{"a":1}`, DateRequest: time.Now(), Done: true}
 	disp := &stubDispatcher{}
 	uc := newReplayUC(node, log, disp)
 
-	bad := "%zz=1"
+	raw := "%zz=1&$expand=X($select=a;$top=1)"
 	_, err := uc.Replay(context.Background(), SystemActor(), "log1", "n1", "", ReplayOptions{
-		UseNodeAuth: true, ParamsOverride: &bad,
+		UseNodeAuth: true, ParamsOverride: &raw,
 	})
-	if !errors.Is(err, ErrReplayBadParams) {
-		t.Fatalf("want ErrReplayBadParams, got %v", err)
+	if err != nil {
+		t.Fatalf("unparsable override must be sent as is: %v", err)
 	}
-	if disp.gotReq.NodePath != "" {
-		t.Fatalf("dispatch must not be called on bad override")
+	if got := disp.gotReq.RawQuery; got != raw+"&__replay_of=log1" {
+		t.Fatalf("override must be sent as is, got %q", got)
 	}
 }
 

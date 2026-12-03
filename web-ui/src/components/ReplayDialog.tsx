@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { RefreshCw, ShieldQuestion } from "lucide-react";
 
 import { api } from "../api/client";
+import { withoutParam } from "../lib/rawQuery";
 import { Button, Field, Hint, Input, Modal, Textarea } from "./ui";
 import type { LogDetail } from "./node/types";
 
@@ -72,11 +73,10 @@ export function ReplayDialog({
   });
   useEffect(() => {
     if (params !== null || !detail.data) return;
-    const qp = new URLSearchParams(detail.data.parameters ?? "");
     // Служебный маркер прошлого replay не должен утекать в новый запрос —
-    // бэкенд поставит свежий __replay_of сам.
-    qp.delete("__replay_of");
-    setParams(qp.toString());
+    // бэкенд поставит свежий __replay_of сам. Остальное — как в журнале, без
+    // пересборки (§119.3): URLSearchParams превратил бы %20 в «+».
+    setParams(withoutParam(detail.data.parameters ?? "", "__replay_of"));
   }, [detail.data, params]);
 
   // §68: оригинал был multipart — тело не сохранено, нужно ввести вручную.

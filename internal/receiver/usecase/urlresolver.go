@@ -10,37 +10,36 @@ import (
 	"nexus/internal/platform/rawquery"
 )
 
-// ResolveURL вычисляет фактический URL отправки и возвращает его + query-string
-// без служебных параметров шины (§3.4 ТЗ).
+// ResolveURL вычисляет фактический URL отправки (§3.4 ТЗ).
 //
-//	urlMode=static:       target = node.TargetURL; query as-is.
-//	urlMode=from_request: target = значение query-параметра node.URLParamName;
-//	                      сам параметр вырезан из query.
-func ResolveURL(node *domain.Node, incomingQuery url.Values) (target string, cleanQuery url.Values, err error) {
+//	urlMode=static:       target = node.TargetURL;
+//	urlMode=from_request: target = значение query-параметра node.URLParamName.
+//
+// Query получателю сюда не входит: её собирает ForwardQuery из строки клиента
+// (§119.2), он же вырезает url_param_name. ResolveURL только читает
+// разобранный вид.
+func ResolveURL(node *domain.Node, incomingQuery url.Values) (string, error) {
 	switch node.URLMode {
 	case domain.URLModeStatic:
-		return node.TargetURL, cloneValues(incomingQuery), nil
+		return node.TargetURL, nil
 
 	case domain.URLModeFromRequest:
 		param := node.URLParamName
 		raw := incomingQuery.Get(param)
 		if raw == "" {
-			return "", nil, fmt.Errorf("%w: %s", domain.ErrURLParamRequired, param)
+			return "", fmt.Errorf("%w: %s", domain.ErrURLParamRequired, param)
 		}
 		parsed, ok := domain.AbsoluteHTTPURL(raw)
 		if !ok {
-			return "", nil, fmt.Errorf("%w: %s", domain.ErrURLInvalid, raw)
+			return "", fmt.Errorf("%w: %s", domain.ErrURLInvalid, raw)
 		}
 		if !domain.HostAllowed(parsed.Host, node.URLAllowedHosts) {
-			return "", nil, fmt.Errorf("%w: %s", domain.ErrURLNotAllowed, parsed.Host)
+			return "", fmt.Errorf("%w: %s", domain.ErrURLNotAllowed, parsed.Host)
 		}
-		// Вырезаем служебный параметр.
-		clean := cloneValues(incomingQuery)
-		clean.Del(param)
-		return raw, clean, nil
+		return raw, nil
 
 	default:
-		return "", nil, fmt.Errorf("%w: %q", domain.ErrNodeInvalidURLMode, node.URLMode)
+		return "", fmt.Errorf("%w: %q", domain.ErrNodeInvalidURLMode, node.URLMode)
 	}
 }
 
@@ -52,8 +51,9 @@ func ResolveURL(node *domain.Node, incomingQuery url.Values) (target string, cle
 // from_request (§3.4) и поле исходящей динамической авторизации при источнике
 // query (§41). __replay_of и входящая query-креда (§41.6) — параметры клиента,
 // они остаются. Имена сравниваются в раскодированном виде, как их видит
-// url.ParseQuery, поэтому разобранный вид результата совпадает с прежним
-// cleanQuery — шаблон §83 и получатель видят одни и те же параметры.
+// url.ParseQuery, поэтому разобранный вид результата — это разобранный вид
+// строки клиента без служебных пар: шаблон §83 и получатель видят одни и те же
+// параметры.
 //
 // Одна функция для sync, async и dry-run: иначе тест конфига (§55) показывал бы
 // не ту строку, что уходит боевому трафику.

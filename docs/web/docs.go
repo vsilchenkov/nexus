@@ -2598,7 +2598,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "bad params_override / too old failure",
+                        "description": "too old failure",
                         "schema": {
                             "$ref": "#/definitions/internal_web_adapter_in_http.ErrorResponse"
                         }
@@ -9525,7 +9525,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "params_override": {
-                    "description": "ParamsOverride — query-строка (\"a=1\u0026b=2\") вместо параметров оригинала;\nnull = взять из лога, \"\" = replay без параметров.",
+                    "description": "ParamsOverride — query-строка (\"a=1\u0026b=2\") вместо параметров оригинала,\nуходит как есть (§119.3); null = взять из лога, \"\" = replay без параметров.",
                     "type": "string"
                 },
                 "sync_override": {

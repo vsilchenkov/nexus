@@ -31,8 +31,8 @@ type ReplayRequest struct {
 	SyncOverride bool    `json:"sync_override"`
 	UseNodeAuth  *bool   `json:"use_node_auth"`
 	CustomAuth   string  `json:"custom_auth"`
-	// ParamsOverride — query-строка ("a=1&b=2") вместо параметров оригинала;
-	// null = взять из лога, "" = replay без параметров.
+	// ParamsOverride — query-строка ("a=1&b=2") вместо параметров оригинала,
+	// уходит как есть (§119.3); null = взять из лога, "" = replay без параметров.
 	ParamsOverride *string `json:"params_override"`
 }
 
@@ -45,7 +45,7 @@ type ReplayRequest struct {
 // @Param    id    path  string         true  "log id (UUID v4)"
 // @Param    body  body  ReplayRequest  true  "опции"
 // @Success  200   {object}  usecase.ReplayResult
-// @Failure  400   {object}  ErrorResponse  "bad params_override / too old failure"
+// @Failure  400   {object}  ErrorResponse  "too old failure"
 // @Failure  404   {object}  ErrorResponse
 // @Failure  409   {object}  ErrorResponse  "node disabled"
 // @Failure  422   {object}  ErrorResponse  "original body not logged — provide manually (не применяется к GET)"
@@ -82,8 +82,6 @@ func (h *ReplayHandler) Replay(c *gin.Context) {
 		localizedError(c, http.StatusTooManyRequests, "error.rate_limited")
 	case errors.Is(err, usecase.ErrReplayTooOldFailure):
 		localizedError(c, http.StatusBadRequest, "replay.too_old")
-	case errors.Is(err, usecase.ErrReplayBadParams):
-		localizedError(c, http.StatusBadRequest, "replay.bad_params")
 	case errors.Is(err, usecase.ErrReplayBodyUnavailable):
 		localizedError(c, http.StatusUnprocessableEntity, "replay.body_unavailable")
 	case errors.Is(err, usecase.ErrReplayBodyMultipart):

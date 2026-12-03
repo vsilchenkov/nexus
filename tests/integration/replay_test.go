@@ -170,11 +170,10 @@ func TestReplay_E2E_ClickHouse(t *testing.T) {
 	require.False(t, req.Async, "node.RootMethod=request → sync replay")
 	require.Equal(t, "POST", req.Method)
 	require.Equal(t, `{"hello":"world"}`, string(req.Body))
-	require.Equal(t, origID, req.Query.Get("__replay_of"),
-		"replay must inject __replay_of marker (§7.4.1)")
-	// Оригинальные query-параметры должны сохраниться рядом с __replay_of.
-	require.Equal(t, "1", req.Query.Get("x"))
-	require.Equal(t, "2", req.Query.Get("y"))
+	// Оригинальные query-параметры — как в журнале, без пересборки (§119.3);
+	// маркер __replay_of (§7.4.1) — в конце строки.
+	require.Equal(t, "x=1&y=2&__replay_of="+origID, req.RawQuery,
+		"replay must keep original params as is and append __replay_of marker")
 
 	// 5. Audit: одна запись о replay привязана к log_id.
 	entries, err := auditRepo.List(ctx, port.AuditFilter{TargetID: origID, Limit: 10})

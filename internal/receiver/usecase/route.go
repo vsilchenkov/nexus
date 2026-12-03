@@ -283,7 +283,7 @@ func (u *RouteUsecase) buildSendRequest(
 		}
 	}
 
-	targetURL, _, err := ResolveURL(node, effQuery)
+	targetURL, err := ResolveURL(node, effQuery)
 	if err != nil {
 		return nil, err
 	}

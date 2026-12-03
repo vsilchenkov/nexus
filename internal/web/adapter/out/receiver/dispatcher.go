@@ -43,8 +43,8 @@ func (d *HTTPDispatcher) Dispatch(ctx context.Context, req port.DispatchRequest)
 		root = "/api/v1/requestAsync"
 	}
 	target := fmt.Sprintf("%s%s/%s", d.baseURL, root, strings.TrimPrefix(req.NodePath, "/"))
-	if len(req.Query) > 0 {
-		target += "?" + req.Query.Encode()
+	if req.RawQuery != "" {
+		target += "?" + req.RawQuery // §119.3: без пересборки
 	}
 
 	method := req.Method
