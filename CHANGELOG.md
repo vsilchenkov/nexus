@@ -22,6 +22,8 @@
 
 ## [Unreleased]
 
+## [1.43.0] - 2026-12-04
+
 **Откат:** 1 миграция (0047); down теряет флаг узла «Не считать ответ 500 отказом защиты» (§119.4).
 Миграция аддитивная (§74.2): прежний код на новой схеме стартует, откат кода без отката схемы
 возможен.
@@ -4125,7 +4127,8 @@ ClickHouse (§21), идентификатор узла в логах для об
 
 ---
 
-[Unreleased]: https://gitlab.vozovoz.ru/bus/nexus/-/compare/v1.42.1...HEAD
+[Unreleased]: https://gitlab.vozovoz.ru/bus/nexus/-/compare/v1.43.0...HEAD
+[1.43.0]: https://gitlab.vozovoz.ru/bus/nexus/-/compare/v1.42.1...v1.43.0
 [1.42.1]: https://gitlab.vozovoz.ru/bus/nexus/-/compare/v1.42.0...v1.42.1
 [1.42.0]: https://gitlab.vozovoz.ru/bus/nexus/-/compare/v1.41.1...v1.42.0
 [1.41.1]: https://gitlab.vozovoz.ru/bus/nexus/-/compare/v1.41.0...v1.41.1
