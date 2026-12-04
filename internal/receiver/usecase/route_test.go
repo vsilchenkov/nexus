@@ -277,7 +277,7 @@ func TestRoute_DynamicAuth_TokenForwarded(t *testing.T) {
 	sender := &capturingSender{}
 	u := NewRouteUsecase(stubNodeReader{node: dynAuthTestNode()}, sender, 5, logging.NewNoop())
 	q := url.Values{"Bearer": {"Bearer eyJabc"}}
-	_, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn", Method: "POST", Query: q})
+	_, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn", Method: "POST", RawQuery: q.Encode()})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -315,7 +315,7 @@ func TestRoute_FromRequest_AllowedHost(t *testing.T) {
 		"url_base": {"https://api.partner.com/hook"},
 		"extra":    {"1"},
 	}
-	out, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST", Query: q})
+	out, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST", RawQuery: q.Encode()})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -341,7 +341,7 @@ func TestRoute_FromRequest_BlockedHost(t *testing.T) {
 	sender := &capturingSender{}
 	u := NewRouteUsecase(stubNodeReader{node: fromRequestNode([]string{"api.partner.com"})}, sender, 5, logging.NewNoop())
 	q := url.Values{"url_base": {"https://evil.example.com/hook"}}
-	_, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST", Query: q})
+	_, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST", RawQuery: q.Encode()})
 	if !errors.Is(err, domain.ErrURLNotAllowed) {
 		t.Fatalf("want ErrURLNotAllowed, got %v", err)
 	}
@@ -358,7 +358,7 @@ func TestRoute_FromRequest_MissingParam(t *testing.T) {
 	node := fromRequestNode(nil)
 	node.TargetURL = "https://static.example.com/hook" // не должен использоваться
 	u := NewRouteUsecase(stubNodeReader{node: node}, sender, 5, logging.NewNoop())
-	_, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST", Query: url.Values{}})
+	_, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST"})
 	if !errors.Is(err, domain.ErrURLParamRequired) {
 		t.Fatalf("want ErrURLParamRequired, got %v", err)
 	}
@@ -378,7 +378,7 @@ func TestRouteAsync_FromRequest_AllowedHost(t *testing.T) {
 		"url_base": {"https://api.partner.com/hook"},
 		"extra":    {"1"},
 	}
-	res, err := u.RouteAsync(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST", Query: q})
+	res, err := u.RouteAsync(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST", RawQuery: q.Encode()})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -412,7 +412,7 @@ func TestRouteAsync_FromRequest_BlockedHost(t *testing.T) {
 	producer := &capturingProducer{}
 	u := NewRouteAsyncUsecase(stubNodeReader{node: node}, producer, "nexus.async", 5, logging.NewNoop())
 	q := url.Values{"url_base": {"https://evil.example.com/hook"}}
-	_, err := u.RouteAsync(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST", Query: q})
+	_, err := u.RouteAsync(context.Background(), RouteInput{NodePath: "demo/dyn-url", Method: "POST", RawQuery: q.Encode()})
 	if !errors.Is(err, domain.ErrURLNotAllowed) {
 		t.Fatalf("want ErrURLNotAllowed, got %v", err)
 	}
@@ -427,7 +427,7 @@ func TestRoute_DynamicAuth_MissingToken_NoAuth(t *testing.T) {
 	t.Parallel()
 	sender := &capturingSender{}
 	u := NewRouteUsecase(stubNodeReader{node: dynAuthTestNode()}, sender, 5, logging.NewNoop())
-	_, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn", Method: "POST", Query: url.Values{}})
+	_, err := u.Route(context.Background(), RouteInput{NodePath: "demo/dyn", Method: "POST"})
 	if err != nil {
 		t.Fatalf("отсутствие токена не должно быть ошибкой: %v", err)
 	}
@@ -470,6 +470,8 @@ func TestRoute_UpstreamNoResponse_StatusMapping(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, out.StatusCode)
 			assert.JSONEq(t, `{"error":"upstream unavailable"}`, string(out.Body))
+			// §119.5: тело JSON — и тип JSON (до §119 Content-Type был пуст).
+			assert.Equal(t, "application/json; charset=utf-8", out.Headers["Content-Type"])
 		})
 	}
 }
@@ -496,7 +498,7 @@ func TestRoute_DebugLogMasksBotToken(t *testing.T) {
 	u := NewRouteUsecase(reader, sender, 5, logger)
 
 	path := "telegram/bot1:" + secret + "/getUpdates"
-	_, err := u.Route(context.Background(), RouteInput{TeamSlug: "vika", NodePath: path, Method: "POST", Query: url.Values{}})
+	_, err := u.Route(context.Background(), RouteInput{TeamSlug: "vika", NodePath: path, Method: "POST"})
 	require.NoError(t, err)
 	require.Contains(t, sender.last.GetTargetUrl(), secret, "Sender'у токен уходит без маски")
 	_, err = u.NodeRootMethod(context.Background(), "vika", path, nil)

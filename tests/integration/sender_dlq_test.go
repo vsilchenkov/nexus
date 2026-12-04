@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -132,7 +131,6 @@ func TestSender_Async_DLQ_E2E(t *testing.T) {
 		NodePath: "demo/dlq",
 		Method:   "POST",
 		Header:   http.Header{"Content-Type": []string{"application/json"}},
-		Query:    url.Values{},
 		Body:     []byte(`{"hello":"dlq"}`),
 		ClientIP: "127.0.0.1",
 	})

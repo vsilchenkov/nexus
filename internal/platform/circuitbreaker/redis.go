@@ -103,6 +103,21 @@ end
 return 1
 `)
 
+// closeHalfOpenScript — атомарная часть CloseHalfOpen: закрывает breaker,
+// только если он половинчато открыт. KEYS[1] — hash ключа; ARGV[1] — TTL
+// ключа (мс). Возвращает 1, если закрыл, иначе 0. Проверка и запись одним
+// скриптом: иначе между HGET и HSET breaker мог открыться заново, и
+// закрытие стёрло бы свежее открытие.
+var closeHalfOpenScript = goredis.NewScript(`
+if redis.call("HGET", KEYS[1], "state") ~= "half_open" then
+	return 0
+end
+redis.call("HSET", KEYS[1], "state", "closed", "failures", 0)
+redis.call("HDEL", KEYS[1], "opened_at", "probe")
+redis.call("PEXPIRE", KEYS[1], ARGV[1])
+return 1
+`)
+
 // PolicyProvider — держатель ГЛОБАЛЬНОЙ политики защиты (§98.5).
 //
 // До §98 глобальные порог и пауза были неизменяемым полем, заданным при старте
@@ -216,6 +231,21 @@ func (b *Breaker) RecordSuccess(ctx context.Context, key string) error {
 	return err
 }
 
+// CloseHalfOpen закрывает breaker, только если он половинчато открыт, и
+// сообщает, закрыл ли (§119.4). Для исхода, который флаг узла прощает (ответ
+// 500 §119.4, таймаут ответа §107.3): получатель на связи, поэтому пробный
+// запрос с таким исходом закрывает защиту — иначе проба не разрешилась бы
+// никогда, и breaker отбивал бы всё 503 до истечения ключа (10 минут). В
+// закрытом и открытом состоянии ничего не меняет: счёт отказов такой исход не
+// обнуляет (в отличие от RecordSuccess).
+func (b *Breaker) CloseHalfOpen(ctx context.Context, key string) (bool, error) {
+	res, err := closeHalfOpenScript.Run(ctx, b.client, []string{Key(key)}, keyTTL.Milliseconds()).Int()
+	if err != nil {
+		return false, fmt.Errorf("close half-open: %w", err)
+	}
+	return res == 1, nil
+}
+
 // RecordFailure инкрементирует счётчик, при достижении порога — open.
 //
 // Вместе со счётчиком в hash пишется применённая политика (threshold,
@@ -256,15 +286,33 @@ func (b *Breaker) RecordFailure(ctx context.Context, key string, p domain.Breake
 // и не меняет состояние. Используется DLQ-репроцессором (§36.3 шаг5), чтобы не
 // плодить fast-fail-churn, пока адрес мёртв.
 func (b *Breaker) IsOpen(ctx context.Context, key string) (bool, error) {
-	k := Key(key)
-	vals, err := b.client.HMGet(ctx, k, fState, fOpenedAt, fCooldown).Result()
+	left, err := b.cooldownLeft(ctx, key)
 	if err != nil {
 		// fail-open: при ошибке Redis не считаем breaker открытым (§9.4).
-		return false, fmt.Errorf("hmget: %w", err)
+		return false, err
+	}
+	return left > 0, nil
+}
+
+// RetryAfter — остаток паузы открытого breaker'а до пробного запроса
+// (§119.5): сколько ждать клиенту, которого отбила защита. 0 — breaker закрыт,
+// пауза уже истекла или проба уже выдана (half_open). Как и IsOpen, без
+// побочных эффектов: half-open-пробу не расходует, состояние не меняет.
+func (b *Breaker) RetryAfter(ctx context.Context, key string) (time.Duration, error) {
+	return b.cooldownLeft(ctx, key)
+}
+
+// cooldownLeft — общее чтение для IsOpen и RetryAfter: остаток паузы, если
+// breaker открыт, иначе 0. Источник один, поэтому «открыт ли» и «сколько
+// ждать» не могут разойтись.
+func (b *Breaker) cooldownLeft(ctx context.Context, key string) (time.Duration, error) {
+	vals, err := b.client.HMGet(ctx, Key(key), fState, fOpenedAt, fCooldown).Result()
+	if err != nil {
+		return 0, fmt.Errorf("hmget: %w", err)
 	}
 	state, _ := vals[0].(string)
 	if State(state) != StateOpen {
-		return false, nil
+		return 0, nil
 	}
 	openedStr, _ := vals[1].(string)
 	opened, _ := strconv.ParseInt(openedStr, 10, 64)
@@ -275,7 +323,7 @@ func (b *Breaker) IsOpen(ctx context.Context, key string) (bool, error) {
 	if cooldown <= 0 {
 		cooldown = b.global.Policy().Cooldown.Nanoseconds()
 	}
-	return time.Now().UnixNano()-opened < cooldown, nil
+	return time.Duration(max(cooldown-(time.Now().UnixNano()-opened), 0)), nil
 }
 
 // State возвращает текущее состояние (для диагностики/UI).

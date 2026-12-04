@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -99,7 +98,6 @@ func TestAsyncQueueMgmt_E2E(t *testing.T) {
 			NodePath: nodePath,
 			Method:   "POST",
 			Header:   http.Header{"Content-Type": []string{"application/json"}},
-			Query:    url.Values{},
 			Body:     []byte(fmt.Sprintf(`{"n":%d}`, i)),
 			ClientIP: "127.0.0.1",
 		})

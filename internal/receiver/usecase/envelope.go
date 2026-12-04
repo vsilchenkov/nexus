@@ -2,10 +2,10 @@ package usecase
 
 import (
 	"net/http"
-	"net/url"
 	"time"
 
 	"nexus/internal/domain"
+	"nexus/internal/platform/rawquery"
 )
 
 // Envelope — формат сообщения в nexus.async.
@@ -66,16 +66,18 @@ type RMQMeta struct {
 // BuildEnvelope формирует Envelope из входящего запроса узла,
 // уже прошедшего incoming-auth + resolveURL + dynamic-auth.
 // teamSlug — слог команды, в которой узел найден (§101.4).
+// rawQuery — строка запроса для получателя, уже без служебных параметров
+// (ForwardQuery, §119.2): она приклеивается к targetURL побайтно.
 func BuildEnvelope(
 	id string,
 	node *domain.Node,
 	teamSlug string,
 	method, targetURL, authHeader, clientIP, requestPath string,
 	headers http.Header,
-	cleanQuery url.Values,
+	rawQuery string,
 	body []byte,
 ) *Envelope {
-	finalURL := appendQuery(targetURL, cleanQuery)
+	finalURL := rawquery.AppendTo(targetURL, rawQuery)
 	picked := pickForwardHeaders(headers, node.ForwardHeaders)
 	if ct := headers.Get("Content-Type"); ct != "" {
 		picked["Content-Type"] = ct

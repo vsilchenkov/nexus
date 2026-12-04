@@ -49,7 +49,7 @@ SELECT
 	n.incoming_method, n.outgoing_method,
 	n.dlq_ttl_seconds, n.dlq_retry_delay_seconds,
 	n.circuit_breaker_threshold, n.circuit_breaker_cooldown_sec,
-	n.breaker_ignore_timeouts
+	n.breaker_ignore_timeouts, n.breaker_ignore_internal_errors
 FROM nodes n
 JOIN teams t ON t.id = n.team_id`
 
@@ -166,7 +166,7 @@ func scanNodeRow(row pgx.Row) (*domain.Node, encryptedCreds, error) {
 		&incomingMethod, &outgoingMethod,
 		&n.DLQTTLSeconds, &n.DLQRetryDelaySeconds,
 		&cbThreshold, &cbCooldown,
-		&n.BreakerIgnoreTimeouts,
+		&n.BreakerIgnoreTimeouts, &n.BreakerIgnoreInternalErrors,
 	)
 	if err != nil {
 		return nil, encryptedCreds{}, err

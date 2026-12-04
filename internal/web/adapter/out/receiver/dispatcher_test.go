@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"testing"
 	"time"
 
@@ -65,7 +64,7 @@ func TestDispatch_SyncPathAndQuery(t *testing.T) {
 	resp, err := d.Dispatch(context.Background(), port.DispatchRequest{
 		NodePath: "/partner/orders",
 		Method:   http.MethodPut,
-		Query:    url.Values{"__replay_of": []string{"abc"}},
+		RawQuery: "$filter=Code%20eq%20'A'&b=2&a=1&__replay_of=abc",
 		Headers:  map[string]string{"X-Custom": "v1"},
 		Body:     []byte(`{"a":1}`),
 	})
@@ -75,7 +74,8 @@ func TestDispatch_SyncPathAndQuery(t *testing.T) {
 	assert.Equal(t, http.MethodPut, req.method)
 	assert.Equal(t, "/api/v1/request/partner/orders", req.path,
 		"ведущий слэш пути узла не должен удваиваться в адресе")
-	assert.Equal(t, "__replay_of=abc", req.rawQuery)
+	assert.Equal(t, "$filter=Code%20eq%20'A'&b=2&a=1&__replay_of=abc", req.rawQuery,
+		"§119.3: строка уходит в Receiver без пересборки")
 	assert.Equal(t, "v1", req.headers.Get("X-Custom"))
 	assert.Equal(t, `{"a":1}`, req.body)
 

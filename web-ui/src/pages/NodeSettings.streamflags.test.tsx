@@ -51,6 +51,7 @@ const NODE = {
   clickhouse_table: "nexus_mcp.logs",
   sse_decline: true,
   breaker_ignore_timeouts: false,
+  breaker_ignore_internal_errors: true,
 };
 
 function renderForm() {
@@ -72,6 +73,8 @@ function renderForm() {
 const sseSwitch = () => screen.queryByRole("switch", { name: "node.form.sse_decline" });
 const timeoutSwitch = () =>
   screen.getByRole("switch", { name: "node.form.breaker_ignore_timeouts" });
+const internalErrorSwitch = () =>
+  screen.getByRole("switch", { name: "node.form.breaker_ignore_internal_errors" });
 
 beforeEach(() => {
   apiGet.mockReset();
@@ -137,5 +140,41 @@ describe("NodeSettings — флаги §107", () => {
     fireEvent.click(screen.getByRole("button", { name: /common\.save/ }));
     await waitFor(() => expect(apiPut).toHaveBeenCalled());
     expect(apiPut.mock.calls[0][1]).toMatchObject({ incoming_method: "POST", sse_decline: false });
+  });
+});
+
+// §119.4: флаг «Не считать ответ 500 отказом защиты» — у всех типов узлов,
+// независим от флага таймаутов.
+describe("NodeSettings — флаг ответа 500 (§119)", () => {
+  it("значение узла подставляется, флаг таймаутов не задет", async () => {
+    renderForm();
+    await waitFor(() => expect(internalErrorSwitch()).toHaveAttribute("aria-checked", "true"));
+    expect(timeoutSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(
+      screen.getByText("node.form.breaker_ignore_internal_errors_hint"),
+    ).toBeInTheDocument();
+  });
+
+  it("выключение уходит в тело сохранения", async () => {
+    renderForm();
+    await waitFor(() => expect(internalErrorSwitch()).toHaveAttribute("aria-checked", "true"));
+    fireEvent.click(internalErrorSwitch());
+    fireEvent.click(screen.getByRole("button", { name: /common\.save/ }));
+
+    await waitFor(() => expect(apiPut).toHaveBeenCalled());
+    expect(apiPut.mock.calls[0][1]).toMatchObject({
+      breaker_ignore_internal_errors: false,
+      breaker_ignore_timeouts: false,
+    });
+  });
+
+  it("у async-узла переключатель есть и флаг сохраняется", async () => {
+    renderForm();
+    await waitFor(() => expect(internalErrorSwitch()).toHaveAttribute("aria-checked", "true"));
+    fireEvent.click(screen.getByText("requestAsync"));
+    expect(internalErrorSwitch()).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: /common\.save/ }));
+    await waitFor(() => expect(apiPut).toHaveBeenCalled());
+    expect(apiPut.mock.calls[0][1]).toMatchObject({ breaker_ignore_internal_errors: true });
   });
 });

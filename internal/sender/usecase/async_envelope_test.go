@@ -152,6 +152,8 @@ func TestBuildSendInput_BreakerPolicyFromNode(t *testing.T) {
 		CircuitBreakerThreshold:   7,
 		CircuitBreakerCooldownSec: 45,
 		BreakerIgnoreTimeouts:     true,
+		// §119.4: async-путь читает узел из БД — флаг обязан доехать и сюда.
+		BreakerIgnoreInternalErrors: true,
 	}
 
 	in := buildSendInput(node, Envelope{ID: "req-1", NodePath: "partner/echo", Method: "POST"})
@@ -159,4 +161,5 @@ func TestBuildSendInput_BreakerPolicyFromNode(t *testing.T) {
 	assert.EqualValues(t, 7, in.BreakerThreshold)
 	assert.EqualValues(t, 45, in.BreakerCooldownSec)
 	assert.True(t, in.BreakerIgnoreTimeouts)
+	assert.True(t, in.BreakerIgnoreInternalErrors)
 }

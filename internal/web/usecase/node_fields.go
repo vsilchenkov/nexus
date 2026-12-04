@@ -79,6 +79,8 @@ func nodeFieldRegistry() []nodeField {
 		// защита (таймаут перестаёт открывать breaker), — решение для аудита.
 		plainField("sse_decline", func(n *domain.Node) *bool { return &n.SSEDecline }),
 		plainField("breaker_ignore_timeouts", func(n *domain.Node) *bool { return &n.BreakerIgnoreTimeouts }),
+		// §119.4: ответ 500 перестаёт открывать breaker — то же решение для аудита.
+		plainField("breaker_ignore_internal_errors", func(n *domain.Node) *bool { return &n.BreakerIgnoreInternalErrors }),
 		// §27: параметры RabbitMQAsync. У узла другого типа репозиторий пишет их
 		// NULL — значение из журнала туда не сохранится (§108.3, inapplicable).
 		withApplies(plainField("rmq_host", func(n *domain.Node) *string { return &n.RMQHost }), pull),

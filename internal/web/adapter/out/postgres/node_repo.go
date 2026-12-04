@@ -62,7 +62,7 @@ const nodeColumns = `
 	created_by, updated_by, external_table,
 	circuit_breaker_threshold, circuit_breaker_cooldown_sec,
 	async_ack_spec, group_id,
-	sse_decline, breaker_ignore_timeouts`
+	sse_decline, breaker_ignore_timeouts, breaker_ignore_internal_errors`
 
 // nodeGroupFKConstraint — имя FK nodes.group_id → node_groups.id (§99). Задано
 // явно в миграции 0042.
@@ -430,7 +430,7 @@ INSERT INTO nodes (
 	created_by, updated_by, external_table,
 	circuit_breaker_threshold, circuit_breaker_cooldown_sec,
 	async_ack_spec, group_id,
-	sse_decline, breaker_ignore_timeouts,
+	sse_decline, breaker_ignore_timeouts, breaker_ignore_internal_errors,
 	id, created_at, updated_at
 ) VALUES (
 	$1, $2,
@@ -452,9 +452,9 @@ INSERT INTO nodes (
 	$49, $50, $51,
 	$52, $53,
 	$54::jsonb, $55,
-	$56, $57,
-	COALESCE($58::uuid, uuid_generate_v4()),
-	COALESCE($59::timestamptz, now()), COALESCE($60::timestamptz, now())
+	$56, $57, $58,
+	COALESCE($59::uuid, uuid_generate_v4()),
+	COALESCE($60::timestamptz, now()), COALESCE($61::timestamptz, now())
 ) RETURNING id, created_at, updated_at`
 
 	id, created, updated := identityArgs(n, keepIdentity)
@@ -483,8 +483,8 @@ INSERT INTO nodes (
 		ack,
 		// §99: пусто → NULL, «узел без группы».
 		nullUUID(n.GroupID),
-		// §107: отказ от SSE-подписки и таймауты вне breaker'а.
-		n.SSEDecline, n.BreakerIgnoreTimeouts,
+		// §107: отказ от SSE-подписки и таймауты вне breaker'а; §119.4: ответ 500 вне breaker'а.
+		n.SSEDecline, n.BreakerIgnoreTimeouts, n.BreakerIgnoreInternalErrors,
 		// §110: id и даты — только при восстановлении конфигурации.
 		id, created, updated,
 	).Scan(&n.ID, &n.CreatedAt, &n.UpdatedAt)
@@ -546,7 +546,7 @@ UPDATE nodes SET
 	updated_by = $50, external_table = $51,
 	circuit_breaker_threshold = $52, circuit_breaker_cooldown_sec = $53,
 	async_ack_spec = $54::jsonb, group_id = $55,
-	sse_decline = $56, breaker_ignore_timeouts = $57,
+	sse_decline = $56, breaker_ignore_timeouts = $57, breaker_ignore_internal_errors = $58,
 	updated_at = now()
 WHERE id = $1
 RETURNING updated_at`
@@ -577,8 +577,8 @@ RETURNING updated_at`
 		ack,
 		// §99: пусто → NULL, «узел без группы».
 		nullUUID(n.GroupID),
-		// §107: отказ от SSE-подписки и таймауты вне breaker'а.
-		n.SSEDecline, n.BreakerIgnoreTimeouts,
+		// §107: отказ от SSE-подписки и таймауты вне breaker'а; §119.4: ответ 500 вне breaker'а.
+		n.SSEDecline, n.BreakerIgnoreTimeouts, n.BreakerIgnoreInternalErrors,
 	).Scan(&n.UpdatedAt)
 
 	if err != nil {
@@ -738,7 +738,7 @@ func (r *NodeRepoPg) scan(row rowScanner) (*domain.Node, error) {
 		&n.CreatedBy, &n.UpdatedBy, &n.ExternalTable,
 		&cbThreshold, &cbCooldown,
 		&ackRaw, &groupID,
-		&n.SSEDecline, &n.BreakerIgnoreTimeouts,
+		&n.SSEDecline, &n.BreakerIgnoreTimeouts, &n.BreakerIgnoreInternalErrors,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"nexus/internal/domain"
 	"nexus/internal/platform/logging"
 	"nexus/internal/platform/metrics"
+	"nexus/internal/platform/rawquery"
 	rcv "nexus/internal/receiver/usecase"
 	"nexus/internal/web/usecase/port"
 )
@@ -43,9 +43,10 @@ type ReplayOptions struct {
 	SyncOverride bool   // true → переключить async на sync
 	UseNodeAuth  bool   // true (по умолчанию) — берём текущий конфиг узла; false — без авторизации в replay
 	CustomAuth   string // если непусто — override на конкретный Authorization-заголовок
-	// ParamsOverride — query-параметры вместо orig.Parameters (строка вида
-	// "a=1&b=2"). nil — взять из лога; пустая непустышка ("" не nil) — replay
-	// без параметров. __replay_of добавляется поверх в любом случае.
+	// ParamsOverride — строка запроса вместо orig.Parameters ("a=1&b=2"),
+	// уходит как есть (§119.3: кодируются только недопустимые в URI байты).
+	// nil — взять из лога; пустая непустышка ("" не nil) — replay без
+	// параметров. __replay_of добавляется в конец в любом случае.
 	ParamsOverride *string
 }
 
@@ -226,11 +227,6 @@ var ErrReplayTooOldFailure = errors.New("cannot replay failed request older than
 // Для GET-реинъекции не применяется: у GET тела нет by design.
 var ErrReplayBodyUnavailable = errors.New("original request body was not logged; provide body manually")
 
-// ErrReplayBadParams — params_override не парсится как query-строка. В отличие
-// от orig.Parameters (ошибку парсинга которого глотаем — лог мог быть записан
-// с мусором), явный override пользователя обязан быть валидным → handler 400.
-var ErrReplayBadParams = errors.New("params_override is not a valid query string")
-
 // ErrReplayBodyMultipart — §68: у оригинала было multipart/form-data тело, в
 // ClickHouse вместо него сохранён плейсхолдер (вложения не хранятся). Отправить
 // плейсхолдер во внешний target нельзя — это не исходное тело. Пользователь
@@ -377,29 +373,17 @@ func (u *ReplayUsecase) replayOne(
 		}
 	}
 
-	// Query: явный override из диалога приоритетнее сохранённых параметров
-	// лога. Ошибку парсинга оригинала глотаем (мусор в старом логе не должен
-	// блокировать replay), ошибку override'а — нет (это ввод пользователя).
-	var q url.Values
+	// Query (§119.3): строка без пересборки — как записана в журнале или как
+	// введена в окне повтора (override важнее). Кодируются только недопустимые
+	// в URI байты: строку, которую не разобрать (`;`, одиночный `%`), шина
+	// передаёт как есть, отказа «некорректные параметры» больше нет.
+	rawQuery := orig.Parameters
 	if opts.ParamsOverride != nil {
-		q, err = url.ParseQuery(strings.TrimPrefix(*opts.ParamsOverride, "?"))
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrReplayBadParams, err)
-		}
+		rawQuery = strings.TrimPrefix(*opts.ParamsOverride, "?")
 		u.logger.Debug("replay: params override applied",
-			u.logger.Str("log_id", logID), u.logger.Int("params", len(q)))
-	} else {
-		q, err = url.ParseQuery(orig.Parameters)
-		if err != nil {
-			u.logger.Debug("replay: original parameters unparsable, dropped",
-				u.logger.Str("log_id", logID), u.logger.Err(err))
-			q = url.Values{}
-		}
+			u.logger.Str("log_id", logID), u.logger.Int("params_len", len(rawQuery)))
 	}
-	// Маркер § «В поле parameters добавляется __replay_of=<original_id>».
-	// Имя параметра — доменная константа: по нему массовый повтор §85.6 отсеивает
-	// записи, порождённые прошлыми повторами.
-	q.Set(domain.ReplayOfParam, logID)
+	rawQuery = rawquery.Sanitize(rawQuery)
 
 	async := replayViaAsync(node, orig) && !opts.SyncOverride
 
@@ -429,11 +413,17 @@ func (u *ReplayUsecase) replayOne(
 			u.logger.Debug("replay: build incoming auth failed, sending without cred",
 				u.logger.Str("node_id", node.ID), u.logger.Err(aerr))
 		case ok && pres.Source == domain.IncomingAuthSourceQuery:
-			q.Set(pres.Field, pres.Value)
+			// §119.3: прежняя пара с этим именем удаляется, новая — в конце.
+			rawQuery = rawquery.With(rawQuery, pres.Field, pres.Value)
 		case ok:
 			headers[pres.Field] = pres.Value
 		}
 	}
+	// Маркер § «В поле parameters добавляется __replay_of=<original_id>»:
+	// прежний удаляется, свежий — в конце строки. Имя параметра — доменная
+	// константа: по нему массовый повтор §85.6 отсеивает записи, порождённые
+	// прошлыми повторами.
+	rawQuery = rawquery.With(rawQuery, domain.ReplayOfParam, logID)
 
 	// §39: для passthrough-узла исходный запрос бил в подпуть (сохранён в
 	// orig.Method — колонка method). Реинъектим по полному пути, иначе replay
@@ -456,7 +446,7 @@ func (u *ReplayUsecase) replayOne(
 		NodePath: nodePath,
 		Async:    async,
 		Method:   method,
-		Query:    q,
+		RawQuery: rawQuery,
 		Headers:  headers,
 		Body:     body,
 	})

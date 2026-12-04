@@ -69,7 +69,7 @@ func TestReceiver_DynamicAuth_E2E(t *testing.T) {
 	route := func(path string, q url.Values) (*rcv.RouteOutput, error) {
 		return routeUC.Route(ctx, rcv.RouteInput{
 			NodePath: path, Method: "POST", Header: http.Header{},
-			Query: q, Body: []byte(`{}`), ClientIP: "127.0.0.1",
+			RawQuery: q.Encode(), Body: []byte(`{}`), ClientIP: "127.0.0.1",
 		})
 	}
 

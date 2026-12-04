@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
@@ -256,6 +257,8 @@ func (b *countingBreaker) RecordFailure(context.Context, string, domain.BreakerP
 	b.failures++
 	return nil
 }
+func (*countingBreaker) RetryAfter(context.Context, string) (time.Duration, error) { return 0, nil }
+func (*countingBreaker) CloseHalfOpen(context.Context, string) (bool, error)       { return false, nil }
 
 // TestServer_Send_BreakerIgnoreTimeoutsReachesUsecase (§107.3): sync-путь узел
 // из БД не читает — флаг приезжает полем 34 запроса. Потерянный маппинг сделал
@@ -292,6 +295,47 @@ func TestServer_Send_BreakerIgnoreTimeoutsReachesUsecase(t *testing.T) {
 			})
 			require.NoError(t, err)
 			assert.True(t, resp.GetTimeout(), "504 клиенту от флага не зависит")
+			assert.Equal(t, tc.wantFailures, cb.failures)
+			assert.Zero(t, cb.successes)
+		})
+	}
+}
+
+// TestServer_Send_BreakerIgnoreInternalErrorsReachesUsecase (§119.4): флаг
+// приезжает полем 35 запроса. Старый Receiver поля не шлёт — false, ответ 500
+// засчитывается отказом, как до §119 (порядок выката Receiver → Sender).
+func TestServer_Send_BreakerIgnoreInternalErrorsReachesUsecase(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		flag         bool
+		wantFailures int
+	}{
+		{"флаг включён — ответ 500 не засчитан", true, 0},
+		{"старый Receiver без поля — засчитан как прежде", false, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cb := &countingBreaker{}
+			httpc := &stubHTTPCaller{resp: &port.HTTPResponse{StatusCode: 500, Body: []byte("bad $filter")}}
+			uc := usecase.NewSendUsecase(httpc, stubLogWriter{}, cb, logging.NewNoop(), 64<<20)
+			srv := NewServer(uc, metrics.New("sender"), &stubNodeStatus{}, logging.NewNoop())
+
+			resp, err := srv.Send(context.Background(), &senderv1.SendRequest{
+				Id:                          "req-1",
+				NodeId:                      "f6693f87-0000-4000-8000-000000000002",
+				NodePath:                    "vika_lrn",
+				TeamSlug:                    "mcp",
+				TargetUrl:                   "http://192.0.2.10/lrn/odata/standard.odata/Catalog_X?$filter=Code%20eq%20'A'",
+				Method:                      "GET",
+				TimeoutMs:                   1000,
+				BreakerIgnoreInternalErrors: tc.flag,
+			})
+			require.NoError(t, err)
+			assert.EqualValues(t, 500, resp.GetStatusCode(), "клиент получает 500 получателя от флага независимо")
 			assert.Equal(t, tc.wantFailures, cb.failures)
 			assert.Zero(t, cb.successes)
 		})

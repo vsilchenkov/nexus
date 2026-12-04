@@ -36,13 +36,13 @@ admin) кнопок и подсветки не получает, эндпоин�
 
 ## 108.2 Какие поля можно вернуть
 
-Отмена работает только с тем, что записано в строке журнала. `diffNodes` пишет 24 скалярных поля
+Отмена работает только с тем, что записано в строке журнала. `diffNodes` пишет 25 скалярных полей
 со значениями «до/после»:
 
 `path`, `target_url`, `url_mode`, `auth_type`, `incoming_auth_type`, `status`, `timeout_ms`,
 `retry_count`, `webhook_signature_header`, `webhook_signature_prefix`, `external_table`,
 `circuit_breaker_threshold`, `circuit_breaker_cooldown_sec`, `sse_decline`,
-`breaker_ignore_timeouts`, и только у pull-узлов (`RabbitMQAsync`) — `rmq_host`, `rmq_port`,
+`breaker_ignore_timeouts`, `breaker_ignore_internal_errors` (§119), и только у pull-узлов (`RabbitMQAsync`) — `rmq_host`, `rmq_port`,
 `rmq_vhost`, `rmq_user`, `rmq_queue`, `rmq_use_tls`, `pull_interval_sec`, `pull_batch_size`,
 `pull_prefetch`.
 

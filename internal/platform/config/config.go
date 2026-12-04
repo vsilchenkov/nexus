@@ -469,7 +469,8 @@ type SenderGRPCKeepaliveConfig struct {
 // Действует на все узлы, у которых не задано собственное значение
 // (nodes.circuit_breaker_threshold / circuit_breaker_cooldown_sec). Отказом
 // считается 5xx, истёкший timeout_ms узла или отказ транспорта; уход
-// вызывающей стороны не считается ничем (§81.2).
+// вызывающей стороны не считается ничем (§81.2). Флагами узла можно исключить
+// таймаут ответа (§107.3) и ответ ровно 500 (§119.4).
 type SenderCircuitBreakerConfig struct {
 	// Threshold — сколько отказов подряд открывают breaker (default 5).
 	Threshold int `yaml:"threshold"`

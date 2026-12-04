@@ -18,6 +18,7 @@ import (
 
 	"nexus/internal/domain"
 	"nexus/internal/platform/logging"
+	"nexus/internal/platform/rawquery"
 	"nexus/internal/platform/sensitive"
 	"nexus/internal/receiver/usecase/port"
 	senderv1 "nexus/proto/sender/v1"
@@ -39,7 +40,10 @@ type RouteInput struct {
 	NodePath string
 	Method   string
 	Header   http.Header
-	Query    url.Values
+	// RawQuery — строка запроса клиента как пришла (URL.RawQuery, §119.2).
+	// Единственный источник: получателю она уходит побайтно (ForwardQuery), а
+	// разобранный вид для поиска значений даёт query().
+	RawQuery string
 	Body     []byte
 	ClientIP string
 	// RequireCallback включается для POST /v1/callback/{path} (§16 ТЗ).
@@ -81,6 +85,20 @@ type ResolvedNode struct {
 // resolvedOf собирает ResolvedNode найденного узла.
 func resolvedOf(teamSlug string, node *domain.Node) ResolvedNode {
 	return ResolvedNode{TeamSlug: teamSlug, Path: node.Path, ID: node.ID}
+}
+
+// query — разобранный вид строки запроса клиента для поиска значений:
+// входящая и исходящая динамическая авторизация, url_param_name.
+func (in RouteInput) query() url.Values {
+	return parseQuery(in.RawQuery)
+}
+
+// parseQuery — разобранный вид строки запроса. Ошибка разбора не важна: пары,
+// которые не разобрать (с «;», с битым «%»), пропускаются — ровно так вёл себя
+// прежний URL.Query(). Получателю они всё равно уходят как есть (ForwardQuery).
+func parseQuery(raw string) url.Values {
+	q, _ := url.ParseQuery(raw)
+	return q
 }
 
 // notifyResolved зовёт наблюдатель резолва, если он задан.
@@ -226,7 +244,7 @@ func checkNodeAcceptsSync(node *domain.Node, in RouteInput) error {
 		return domain.ErrNodeMethodNotAllowed
 	}
 
-	return CheckIncomingAuth(node, in.Header, in.Query, in.Body)
+	return CheckIncomingAuth(node, in.Header, in.query(), in.Body)
 }
 
 // buildSendRequest собирает gRPC-запрос к Sender: исходящая авторизация,
@@ -240,15 +258,16 @@ func (u *RouteUsecase) buildSendRequest(
 	hop int,
 ) (*senderv1.SendRequest, error) {
 	// Динамическая авторизация: извлекаем и удаляем служебные значения
-	// из query/headers/body ДО ResolveURL и pickForwardHeaders, чтобы
-	// очищенные данные ушли внешнему узлу (§3.5 «Исключение»).
+	// из headers/body ДО pickForwardHeaders, чтобы очищенные данные ушли
+	// внешнему узлу (§3.5 «Исключение»). Query получателю чистит ForwardQuery
+	// (§119.2), а разобранный вид здесь — только для поиска url_param_name.
 	effHeader := in.Header
-	effQuery := in.Query
+	effQuery := in.query()
 	effBody := in.Body
 	var authHeader string
 
 	if node.AuthType.IsDynamic() {
-		dyn, err := BuildDynamicOutgoingAuth(node, in.Header, in.Query, in.Body)
+		dyn, err := BuildDynamicOutgoingAuth(node, in.Header, effQuery, in.Body)
 		if err != nil {
 			return nil, err
 		}
@@ -264,13 +283,16 @@ func (u *RouteUsecase) buildSendRequest(
 		}
 	}
 
-	targetURL, cleanQuery, err := ResolveURL(node, effQuery)
+	targetURL, err := ResolveURL(node, effQuery)
 	if err != nil {
 		return nil, err
 	}
 	// §39: при path-passthrough приклеиваем хвост входящего пути к целевому URL.
 	targetURL = AppendPathSuffix(targetURL, remainder)
-	finalURL := appendQuery(targetURL, cleanQuery)
+	// §119.2: строка клиента уходит побайтно, без служебных параметров.
+	fwdQuery := ForwardQuery(node, in.RawQuery)
+	logForwardQuery(u.logger, "route", node, in.RawQuery, fwdQuery)
+	finalURL := rawquery.AppendTo(targetURL, fwdQuery)
 
 	headers := pickForwardHeaders(effHeader, node.ForwardHeaders)
 	if ct := effHeader.Get("Content-Type"); ct != "" {
@@ -308,6 +330,8 @@ func (u *RouteUsecase) buildSendRequest(
 		CircuitBreakerThreshold:   node.CircuitBreakerThreshold,
 		CircuitBreakerCooldownSec: node.CircuitBreakerCooldownSec,
 		BreakerIgnoreTimeouts:     node.BreakerIgnoreTimeouts,
+		// §119.4: ответ 500 вне breaker'а — тоже политика узла в составе запроса.
+		BreakerIgnoreInternalErrors: node.BreakerIgnoreInternalErrors,
 	}, nil
 }
 
@@ -358,6 +382,11 @@ func (u *RouteUsecase) callSender(
 		}
 		if out.Body == nil {
 			out.Body = []byte(`{"error":"upstream unavailable"}`)
+			// §119.5: тело JSON — и тип JSON; Handler берёт его из Headers.
+			if out.Headers == nil {
+				out.Headers = make(map[string]string, 1)
+			}
+			out.Headers["Content-Type"] = "application/json; charset=utf-8"
 		}
 	}
 	return out, nil
@@ -411,24 +440,6 @@ func EffectiveOutgoingMethod(node *domain.Node, incomingMethod string) string {
 		return string(domain.HTTPMethodPOST)
 	}
 	return string(node.OutgoingMethod)
-}
-
-func appendQuery(target string, q url.Values) string {
-	if len(q) == 0 {
-		return target
-	}
-	parsed, err := url.Parse(target)
-	if err != nil {
-		return target
-	}
-	existing := parsed.Query()
-	for k, vv := range q {
-		for _, v := range vv {
-			existing.Add(k, v)
-		}
-	}
-	parsed.RawQuery = existing.Encode()
-	return parsed.String()
 }
 
 // pickForwardHeaders собирает map по списку имён (case-insensitive).

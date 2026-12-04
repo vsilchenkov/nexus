@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"testing"
 	"time"
 
@@ -75,7 +74,6 @@ func TestReceiver_AnyMethod_E2E(t *testing.T) {
 			NodePath: nodePath,
 			Method:   method,
 			Header:   http.Header{"Content-Type": []string{"application/json"}},
-			Query:    url.Values{},
 			Body:     []byte(`{}`),
 			ClientIP: "127.0.0.1",
 		})

@@ -127,6 +127,11 @@ export function ConfigTab({ node }: { node: Node }) {
             {t("node.fields.breaker_ignore_timeouts_value")}
           </Row>
         )}
+        {node.breaker_ignore_internal_errors && (
+          <Row label={t("node.fields.breaker_ignore_internal_errors")}>
+            {t("node.fields.breaker_ignore_internal_errors_value")}
+          </Row>
+        )}
         <Row label={t("overview.table.status")}>{t(`node.status.${node.status}`)}</Row>
         <Row label={t("node.fields.url_mode")}>{node.url_mode}</Row>
         {node.url_mode === "static" && (

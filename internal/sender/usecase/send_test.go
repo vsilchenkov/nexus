@@ -101,6 +101,11 @@ type stubBreaker struct {
 	failurePolicies []domain.BreakerPolicy
 	// §101.6: ключи всех обращений по порядку.
 	keys []string
+	// §119.5: остаток паузы для Retry-After и ошибка его чтения.
+	retryAfter    time.Duration
+	retryAfterErr error
+	// §119.4: вызовы CloseHalfOpen — исход, прощённый флагом узла.
+	closeHalfOpenCount int
 }
 
 func (b *stubBreaker) Allow(_ context.Context, key string) (bool, error) {
@@ -120,6 +125,15 @@ func (b *stubBreaker) RecordFailure(ctx context.Context, key string, p domain.Br
 	b.failureCtxErrs = append(b.failureCtxErrs, ctx.Err())
 	b.failurePolicies = append(b.failurePolicies, p)
 	return nil
+}
+func (b *stubBreaker) RetryAfter(_ context.Context, key string) (time.Duration, error) {
+	b.keys = append(b.keys, key)
+	return b.retryAfter, b.retryAfterErr
+}
+func (b *stubBreaker) CloseHalfOpen(_ context.Context, key string) (bool, error) {
+	b.closeHalfOpenCount++
+	b.keys = append(b.keys, key)
+	return false, nil
 }
 
 func baseInput() SendInput {
@@ -323,6 +337,51 @@ func TestSend_ClientHost_NoopWithoutResolver(t *testing.T) {
 	assert.Empty(t, logw.written[0].rec.ClientHost)
 }
 
+// TestSend_CircuitBreakerOpen_RetryAfter — §119.5: клиент, которого отбила
+// открытая защита, получает JSON-тело и Retry-After — остаток паузы, округлённый
+// вверх до секунд, минимум 1. Не прочитали паузу — тело есть, Retry-After нет.
+// На коде до §119 красный: 503 уходил без тела и без заголовков.
+func TestSend_CircuitBreakerOpen_RetryAfter(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		left      time.Duration
+		err       error
+		wantRetry string // "" — заголовка нет
+	}{
+		{"остаток с дробью — вверх", 22*time.Second + 100*time.Millisecond, nil, "23"},
+		{"ровно 23 с", 23 * time.Second, nil, "23"},
+		{"наносекунда — 1", time.Nanosecond, nil, "1"},
+		{"проба уже выдана (0) — 1", 0, nil, "1"},
+		{"Redis недоступен — без Retry-After", 0, errors.New("hmget: connection refused"), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cb := &stubBreaker{allow: false, retryAfter: tt.left, retryAfterErr: tt.err}
+			uc := NewSendUsecase(&stubHTTPCaller{}, &stubLogWriter{}, cb, logging.NewNoop(), 64<<20)
+
+			in := baseInput()
+			in.NodeID = "f6693f87-0000-4000-8000-000000000003"
+			out := uc.Send(context.Background(), in)
+
+			assert.Equal(t, int32(503), out.StatusCode)
+			assert.Equal(t, "circuit breaker open", out.Error, "текст ошибки прежний — на нём DLQ и метрики")
+			assert.JSONEq(t, `{"error":"circuit breaker open"}`, string(out.Body))
+			assert.Equal(t, "application/json; charset=utf-8", out.Headers["Content-Type"])
+			retry, ok := out.Headers["Retry-After"]
+			if tt.wantRetry == "" {
+				assert.False(t, ok, "без прочитанной паузы Retry-After не выдумывается")
+			} else {
+				assert.Equal(t, tt.wantRetry, retry)
+			}
+			assert.Equal(t, []string{"id:" + in.NodeID, "id:" + in.NodeID}, cb.keys,
+				"пауза читается у того же breaker'а, что отбил запрос")
+		})
+	}
+}
+
 func TestSend_CircuitBreakerOpen_Returns503WithoutHTTPCall(t *testing.T) {
 	t.Parallel()
 
@@ -336,6 +395,7 @@ func TestSend_CircuitBreakerOpen_Returns503WithoutHTTPCall(t *testing.T) {
 	assert.Equal(t, int32(503), out.StatusCode)
 	assert.Contains(t, out.Error, "circuit breaker open")
 	assert.Equal(t, 0, httpc.calls, "при open-breaker HTTP-вызов не должен идти")
+	assert.JSONEq(t, `{"error":"circuit breaker open"}`, string(out.Body), "§119.5: тело вместо пустого 503")
 
 	// Запись лога есть — с reason=circuit_breaker_open и status=0.
 	require.Len(t, logw.written, 1)

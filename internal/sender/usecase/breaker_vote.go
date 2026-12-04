@@ -3,6 +3,8 @@ package usecase
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strconv"
 	"time"
 
 	"nexus/internal/domain"
@@ -17,7 +19,22 @@ const (
 	voteHealthy   breakerVote = iota // узел ответил (статус < 500)
 	voteUnhealthy                    // 5xx, наш таймаут, отказ транспорта
 	voteAbstain                      // исход о здоровье узла не говорит ничего
+	// voteExcused — исход прощён флагом узла (§107.3, §119.4): получатель на
+	// связи, но ответил так, что строгий учёт счёл бы это отказом. Счёт отказов
+	// не трогается (как у воздержания), а половинчато-открытая проба таким
+	// исходом закрывается: иначе она не разрешилась бы никогда (§119.4).
+	voteExcused
 )
+
+// breakerLeniency — флаги узла, по которым часть отказов получателя breaker НЕ
+// засчитывает (воздерживается). По умолчанию (нулевое значение) — строгий
+// учёт, как до флагов.
+type breakerLeniency struct {
+	// IgnoreTimeouts — §107.3: таймаут при установленном соединении.
+	IgnoreTimeouts bool
+	// IgnoreInternalErrors — §119.4: ответ ровно 500.
+	IgnoreInternalErrors bool
+}
 
 // Пределы на записи, выполняемые ПОСЛЕ вызова на отвязанном контексте (§81.2).
 // Небольшие: это best-effort записи в Redis, задерживать освобождение горутины
@@ -60,10 +77,10 @@ func breakerKey(nodeID, nodePath string) string {
 // истёкшего дедлайна, иначе чужой дедлайн, появившись выше по стеку, снова
 // будет засчитан приёмнику.
 //
-// ignoreTimeouts — флаг узла §107.3: таймаут при установленном соединении
-// (port.ErrResponseTimeout) — воздержание, а не отказ. Успехом он не считается
-// намеренно: иначе обнулял бы счёт настоящих отказов соединения.
-func classifyUpstream(ctx context.Context, resp *port.HTTPResponse, lastErr error, ignoreTimeouts bool) breakerVote {
+// lenient — послабления узла (§107.3, §119.4): исходы, которые по флагу узла
+// прощаются (voteExcused), а не считаются отказом. Успехом они не считаются
+// намеренно: иначе обнуляли бы счёт настоящих отказов соединения.
+func classifyUpstream(ctx context.Context, resp *port.HTTPResponse, lastErr error, lenient breakerLeniency) breakerVote {
 	switch {
 	case lastErr == nil && resp != nil && resp.StatusCode < 500:
 		// ЛЮБОЙ ответ < 500 — узел жив и отвечает: 4xx это ошибка данных или
@@ -73,14 +90,20 @@ func classifyUpstream(ctx context.Context, resp *port.HTTPResponse, lastErr erro
 		// Oversize-политика (§43-rev) на здоровье тоже не влияет: статус берётся
 		// фактический, а не синтезированный 502.
 		return voteHealthy
+	case lastErr == nil && resp != nil && resp.StatusCode == http.StatusInternalServerError && lenient.IgnoreInternalErrors:
+		// §119.4: получатель ответил — он на связи; 500 у него означает ошибку в
+		// запросе клиента (так отвечают, например, публикации 1С), а не
+		// недоступность. 502/503/504 сюда не попадают: это признаки того, что
+		// получателя за прокси нет или он перегружен, — их флаг не прощает.
+		return voteExcused
 	case lastErr == nil:
 		return voteUnhealthy // 5xx
 	case ctx.Err() != nil:
 		return voteAbstain // родительский контекст умер: ответа уже не ждут
-	case ignoreTimeouts && errors.Is(lastErr, port.ErrResponseTimeout):
+	case lenient.IgnoreTimeouts && errors.Is(lastErr, port.ErrResponseTimeout):
 		// §107.3: узел медленный по природе — получатель на связи, просто не
 		// уложился в срок. Таймаут соединения сюда не попадает (нет метки).
-		return voteAbstain
+		return voteExcused
 	case errors.Is(lastErr, context.DeadlineExceeded):
 		// Наш per-node timeout_ms: узел не уложился в собственный срок — это счёт
 		// к нему. Исключение по флагу узла — ветка выше (§107.3).
@@ -108,17 +131,28 @@ func (u *SendUsecase) voteBreaker(ctx context.Context, in SendInput, resp *port.
 		return
 	}
 
-	vote := classifyUpstream(ctx, resp, lastErr, in.BreakerIgnoreTimeouts)
+	vote := classifyUpstream(ctx, resp, lastErr, breakerLeniency{
+		IgnoreTimeouts:       in.BreakerIgnoreTimeouts,
+		IgnoreInternalErrors: in.BreakerIgnoreInternalErrors,
+	})
 	if vote == voteAbstain {
 		// Ни RecordFailure, ни RecordSuccess: поток обрывов не должен ни открывать
 		// breaker живого приёмника, ни удерживать закрытым breaker мёртвого.
-		u.logAbstain(ctx, in, rec)
+		u.logger.Debug("send: parent context died, breaker vote abstained",
+			u.logger.Str("id", in.ID),
+			u.logger.Str("node", in.NodePath),
+			u.logger.Int("duration_ms", int(rec.Duration)),
+			u.logger.Err(ctx.Err()))
 		return
 	}
 
 	bookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), breakerBookkeepingTimeout)
 	defer cancel()
 
+	if vote == voteExcused {
+		u.excuseOutcome(bookCtx, in, lastErr, rec)
+		return
+	}
 	if vote == voteHealthy {
 		if err := u.cb.RecordSuccess(bookCtx, breakerKey(in.NodeID, in.NodePath)); err != nil {
 			// §51.9: сбой учёта раньше гасился в «_» и был невидим полностью.
@@ -149,23 +183,68 @@ func (u *SendUsecase) voteBreaker(ctx context.Context, in SendInput, resp *port.
 		u.logger.Str("reason", rec.Reason))
 }
 
-// logAbstain — след воздержания на debug (§51.9): из двух причин живость
-// родителя различает их однозначно — при мёртвом родителе воздерживаются всегда,
-// при живом воздержаться мог только флаг узла §107.3.
-func (u *SendUsecase) logAbstain(ctx context.Context, in SendInput, rec *domain.LogRecord) {
-	if ctx.Err() == nil {
-		u.logger.Debug("send: response timeout not counted by node setting, breaker vote abstained",
+// excuseOutcome — учёт исхода, прощённого флагом узла (voteExcused): счёт
+// отказов не трогается, но если breaker половинчато открыт — закрывается
+// (§119.4). Без этого пробный запрос с прощённым исходом не записывал ни успех,
+// ни отказ, и breaker оставался в half_open, отбивая весь трафик узла 503 до
+// истечения ключа — найдено на стенде §119: проба получила 500 от узла с флагом.
+//
+// Причины две и различаются однозначно: ответ пришёл (ошибки вызова нет) —
+// это 500 по флагу §119.4; иначе — таймаут ответа по флагу §107.3.
+func (u *SendUsecase) excuseOutcome(ctx context.Context, in SendInput, lastErr error, rec *domain.LogRecord) {
+	what := "upstream 500"
+	if lastErr != nil {
+		what = "response timeout"
+	}
+	closed, err := u.cb.CloseHalfOpen(ctx, breakerKey(in.NodeID, in.NodePath))
+	if err != nil {
+		u.logger.Debug("send: "+what+" not counted by node setting, half-open check failed",
 			u.logger.Str("id", in.ID),
 			u.logger.Str("node", in.NodePath),
-			u.logger.Int("duration_ms", int(rec.Duration)),
-			u.logger.Str("reason", rec.Reason))
+			u.logger.Err(err))
 		return
 	}
-	u.logger.Debug("send: parent context died, breaker vote abstained",
+	u.logger.Debug("send: "+what+" not counted by node setting",
 		u.logger.Str("id", in.ID),
 		u.logger.Str("node", in.NodePath),
+		u.logger.Int("status", int(rec.Status)),
 		u.logger.Int("duration_ms", int(rec.Duration)),
-		u.logger.Err(ctx.Err()))
+		u.logger.Any("half_open_probe_closed", closed))
+}
+
+// breakerOpenBody — тело ответа клиенту, которого отбила открытая защита
+// узла (§119.5). Текст совпадает с SendOutput.Error этой ветки.
+const breakerOpenBody = `{"error":"circuit breaker open"}`
+
+// breakerOpenHeaders — заголовки ответа открытой защиты (§119.5): JSON-тип тела
+// и Retry-After — остаток паузы до пробного запроса. Не прочитали состояние
+// (Redis) — тело остаётся, а Retry-After нет: выдуманное число хуже никакого.
+func (u *SendUsecase) breakerOpenHeaders(ctx context.Context, in SendInput) map[string]string {
+	h := map[string]string{"Content-Type": "application/json; charset=utf-8"}
+	left, err := u.cb.RetryAfter(ctx, breakerKey(in.NodeID, in.NodePath))
+	if err != nil {
+		u.logger.Debug("send: breaker cooldown not read, Retry-After omitted",
+			u.logger.Str("id", in.ID),
+			u.logger.Str("node", in.NodePath),
+			u.logger.Err(err))
+		return h
+	}
+	secs := retryAfterSeconds(left)
+	h["Retry-After"] = strconv.Itoa(secs)
+	u.logger.Debug("send: circuit breaker open, Retry-After set",
+		u.logger.Str("id", in.ID),
+		u.logger.Str("node", in.NodePath),
+		u.logger.Int("cooldown_left_ms", int(left.Milliseconds())),
+		u.logger.Int("retry_after_sec", secs))
+	return h
+}
+
+// retryAfterSeconds — остаток паузы в целых секундах для Retry-After:
+// округление вверх (раньше срока проба не пройдёт), минимум 1 — пауза истекла
+// или проба уже выдана, и повторять имеет смысл почти сразу, но не в ту же
+// миллисекунду.
+func retryAfterSeconds(left time.Duration) int {
+	return max(int((left+time.Second-1)/time.Second), 1)
 }
 
 // failureReason — причина для лога и ответа клиенту, когда вызов не состоялся.

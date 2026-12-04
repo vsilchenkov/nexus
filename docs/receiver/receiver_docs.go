@@ -103,7 +103,7 @@ const docTemplatereceiver = `{
                         }
                     },
                     "503": {
-                        "description": "sender unavailable — Sender перезапускается и не поднялся за sender_grpc.ready_wait_ms; вызов не отправлялся, повторить после Retry-After (§109.3)",
+                        "description": "sender unavailable — Sender перезапускается и не поднялся за sender_grpc.ready_wait_ms; вызов не отправлялся, повторить после Retry-After (§109.3). Либо {\"error\":\"circuit breaker open\"} — защита узла открыта после серии отказов получателя, вызов не отправлялся; Retry-After — секунды до пробного запроса (§119.5)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -212,7 +212,7 @@ const docTemplatereceiver = `{
                         }
                     },
                     "503": {
-                        "description": "sender unavailable — Sender перезапускается и не поднялся за sender_grpc.ready_wait_ms; вызов не отправлялся, повторить после Retry-After (§109.3)",
+                        "description": "sender unavailable — Sender перезапускается и не поднялся за sender_grpc.ready_wait_ms; вызов не отправлялся, повторить после Retry-After (§109.3). Либо {\"error\":\"circuit breaker open\"} — защита узла открыта после серии отказов получателя, вызов не отправлялся; Retry-After — секунды до пробного запроса (§119.5)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {

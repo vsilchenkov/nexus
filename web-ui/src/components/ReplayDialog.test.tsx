@@ -63,3 +63,26 @@ describe("Диалог повтора: идентификатор новой з�
     expect(container.querySelectorAll("div.font-mono.text-xs")).toHaveLength(0);
   });
 });
+
+describe("Диалог повтора: параметры оригинала без пересборки (§119.3)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("подставляет и отправляет строку из журнала как есть, без прежнего __replay_of", async () => {
+    // Запрос из боевой жалобы MCP: URLSearchParams превращал %20 в «+», и 1С отвечала 500.
+    const complaint = "$filter=Code%20eq%20'NEXUS-TEST-20261203-184127'&$select=Code&$format=json";
+    apiGet.mockResolvedValue({
+      id: "log1",
+      parameters: `__replay_of=old&${complaint}`,
+      request: `{"a":1}`,
+    });
+    apiPost.mockResolvedValue({ status_code: 200 });
+    render(wrap(<ReplayDialog logId="log1" nodeId="n1" incomingMethod="POST" onClose={() => {}} />));
+
+    expect(await screen.findByDisplayValue(complaint)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /replay\.send/ }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalled());
+    expect(apiPost.mock.calls[0][1]).toMatchObject({ params_override: complaint });
+  });
+});

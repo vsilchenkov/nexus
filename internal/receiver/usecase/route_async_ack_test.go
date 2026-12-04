@@ -3,7 +3,6 @@ package usecase
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"testing"
 
 	"nexus/internal/domain"
@@ -40,7 +39,6 @@ func ackInput(body string) RouteInput {
 		NodePath: "acs_sigur",
 		Method:   http.MethodPost,
 		Header:   http.Header{"Content-Type": {"application/json"}},
-		Query:    url.Values{},
 		Body:     []byte(body),
 		ClientIP: "10.0.0.1",
 	}
@@ -253,7 +251,7 @@ func TestRouteAsync_Ack_NoCredentialEcho(t *testing.T) {
 		uc, _ := ackUsecase(t, node)
 
 		in := ackInput(`{"logs":[]}`)
-		in.Query = url.Values{"access_token": {"sekret"}}
+		in.RawQuery = "access_token=sekret"
 
 		res, err := uc.RouteAsync(context.Background(), in)
 

@@ -31,7 +31,8 @@ type AckResponse struct {
 // При политике error — (nil, <reason>, domain.ErrAckRenderFailed).
 //
 // body и query обязаны быть УЖЕ очищенными от кред (§41): сюда передаются
-// effBody и cleanQuery, а не исходные in.Body/in.Query.
+// effBody и разобранная строка для получателя (ForwardQuery, §119.2), а не
+// исходные in.Body/in.RawQuery.
 func (u *RouteAsyncUsecase) renderAck(
 	node *domain.Node, in RouteInput, id, remainder string, body []byte, query url.Values,
 ) (*AckResponse, string, error) {

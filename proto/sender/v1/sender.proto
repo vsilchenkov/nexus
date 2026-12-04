@@ -89,14 +89,23 @@ message SendRequest {
   // выката: Receiver → Sender → Web — старый Sender поле проигнорирует, и флаг
   // не действует, пока Sender не обновлён.
   bool breaker_ignore_timeouts = 34;
+
+  // §119.4: ответ получателя со статусом ровно 500 не засчитывается circuit
+  // breaker'у узла (публикации 1С отвечают 500 на ошибку в запросе клиента).
+  // 502/503/504, отказ соединения, DNS и TLS считаются как прежде. Порядок
+  // выката: Receiver → Sender → Web — старый Sender поле проигнорирует, и флаг
+  // не действует, пока Sender не обновлён.
+  bool breaker_ignore_internal_errors = 35;
 }
 
 message SendResponse {
   int32 status_code    = 1;
   bytes body           = 2;
   map<string,string> headers = 3;
-  // Заполняется, если внешний узел не ответил (timeout, dns, и т.п.).
-  // Receiver проксирует это как 502 (или 504, см. timeout).
+  // Заполняется в двух случаях. Внешний узел не ответил (timeout, dns и т.п.):
+  // status_code = 0, и Receiver отвечает клиенту 502 (или 504, см. timeout).
+  // Вызов отбит открытой защитой узла (§9.5): status_code = 503, и Receiver
+  // отдаёт клиенту ответ Sender'а как есть — статус, тело и заголовки (§119.5).
   string error         = 4;
   int32 attempts       = 5;
   int32 duration_ms    = 6;

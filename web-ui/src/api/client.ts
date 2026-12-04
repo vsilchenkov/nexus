@@ -219,6 +219,8 @@ export type Node = {
   circuit_breaker_cooldown_sec?: number;
   // §107.3: таймаут при установленном соединении не засчитывается защите.
   breaker_ignore_timeouts?: boolean;
+  // §119.4: ответ получателя ровно 500 не засчитывается защите.
+  breaker_ignore_internal_errors?: boolean;
   // §29: произвольный комментарий-описание узла.
   comment?: string;
   // §99: группа узла для группировки списка. Пусто/отсутствие = «без группы».

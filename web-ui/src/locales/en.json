@@ -669,6 +669,8 @@
       "sse_decline_value": "declined (405)",
       "breaker_ignore_timeouts": "Timeout and protection",
       "breaker_ignore_timeouts_value": "does not open the protection",
+      "breaker_ignore_internal_errors": "Response 500 and protection",
+      "breaker_ignore_internal_errors_value": "does not open the protection",
       "ch_table": "Log table"
     },
     "help": {
@@ -711,9 +713,10 @@
       "max_body": "Cap the size of stored request/response bodies in the log (in characters). Bodies are truncated to the limit; the checksum is computed over the full body.",
       "dlq_ttl": "How long to keep retrying failed async messages from the DLQ before giving up (terminal failure). Counted from receipt.",
       "dlq_retry_delay": "Minimum delay before re-attempting a failed async delivery (per-message backoff on top of the reprocessor's sweep interval).",
-      "circuit_breaker_threshold": "How many consecutive failures pause delivery to this node. Empty — the value from the service configuration. A failure is a 5xx response, an expired node timeout (unless excluded below) or an unreachable address; a connection dropped by the caller does not count.",
+      "circuit_breaker_threshold": "How many consecutive failures pause delivery to this node. Empty — the value from the service configuration. A failure is a 5xx response, an expired node timeout or an unreachable address; a 500 response and a response timeout can be excluded below. A connection dropped by the caller does not count.",
       "circuit_breaker_cooldown": "How long to wait before the probe request after delivery is paused. Empty — the value from the service configuration. A successful probe resumes delivery.",
-      "breaker_ignore_timeouts": "For receivers that are slow by nature. A timeout after the connection is established (the receiver accepted the request but did not answer in time) does not count towards the protection: it neither opens it nor resets the failure count. Connection refused, DNS, TLS, connection timeout and 5xx still count. The request itself still ends with 504 and an upstream_timeout log entry.",
+      "breaker_ignore_timeouts": "For receivers that are slow by nature. A timeout after the connection is established (the receiver accepted the request but did not answer in time) does not count towards the protection: it neither opens it nor resets the failure count. Connection refused, DNS, TLS, connection timeout and 5xx still count (a 500 response is excluded by a separate flag). The request itself still ends with 504 and an upstream_timeout log entry.",
+      "breaker_ignore_internal_errors": "For receivers that answer 500 to an error in the client's request. A response of exactly 500 does not count towards the protection: it neither opens it nor resets the failure count. 502, 503 and 504 responses, connection refused, DNS, TLS and timeouts still count. The client still gets the receiver's 500 response; retries and the log entry do not change.",
       "comment": "Free-form node description for your team. Does not affect routing and is not visible to external clients."
     },
     "webhook": {
@@ -766,6 +769,8 @@
       "sse_decline_hint": "A GET subscription with Accept: text/event-stream gets 405 «no stream» at once. Needed by MCP servers: Nexus does not pass endless streams.",
       "breaker_ignore_timeouts": "Do not count a timeout as a protection failure",
       "breaker_ignore_timeouts_hint": "The receiver accepted the request but did not answer within the timeout — the protection does not open. Connection refused, DNS and TLS still count.",
+      "breaker_ignore_internal_errors": "Do not count a 500 response as a protection failure",
+      "breaker_ignore_internal_errors_hint": "The receiver answered 500 — the protection does not open. 502/503/504, connection refused, DNS and TLS still count.",
       "full_address": "Full address",
       "legacy_address": "classic",
       "external_address": "external",
@@ -895,7 +900,7 @@
     "security": "Tokens and Basic creds from the original are not restored (already *** in the log). Enter them manually if needed.",
     "result_status": "status",
     "params_label": "Parameters (query)",
-    "params_hint": "String like a=1&b=2 — prefilled from the log, editable. Empty = send without parameters."
+    "params_hint": "String like a=1&b=2 — prefilled from the log, editable; sent as is, without re-encoding. Empty = send without parameters."
   },
   "dryrun": {
     "title": "Test request (dry-run)",
@@ -1411,7 +1416,7 @@
       "max_body_over_cap": "Above the server ceiling ({{max}} MiB)",
       "max_body_async_over_sync": "The async limit must not exceed the sync limit",
       "breaker_threshold": "Node protection failure threshold",
-      "breaker_threshold_hint": "How many consecutive failures pause delivery to a node. Empty — the value from the service configuration. A specific node can override it. A failure is a 5xx response, an expired node timeout or an unreachable address.",
+      "breaker_threshold_hint": "How many consecutive failures pause delivery to a node. Empty — the value from the service configuration. A specific node can override it. A failure is a 5xx response, an expired node timeout or an unreachable address; a node can exclude a 500 response and a response timeout.",
       "breaker_cooldown": "Pause before probe request, sec",
       "breaker_cooldown_hint": "How long to wait before the probe request after delivery is paused. Empty — the value from the service configuration. A successful probe resumes delivery."
     },

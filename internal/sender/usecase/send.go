@@ -55,6 +55,8 @@ type SendInput struct {
 	BreakerCooldownSec int32
 	// §107.3: таймаут при установленном соединении не засчитывается breaker'у.
 	BreakerIgnoreTimeouts bool
+	// §119.4: ответ получателя со статусом ровно 500 не засчитывается breaker'у.
+	BreakerIgnoreInternalErrors bool
 
 	// §55: вызов тестовый (dry-run из UI). HTTP-запрос выполняется по-настоящему
 	// и тем же клиентом, но следов на узле не остаётся: ни лога в ClickHouse, ни
@@ -99,6 +101,13 @@ type CircuitBreaker interface {
 	// в момент учёта, а не при создании breaker'а, потому что у каждого узла он
 	// свой, а breaker в процессе один.
 	RecordFailure(ctx context.Context, key string, p domain.BreakerPolicy) error
+	// RetryAfter — остаток паузы открытого breaker'а до пробного запроса
+	// (§119.5); 0 — пауза истекла или проба уже выдана.
+	RetryAfter(ctx context.Context, key string) (time.Duration, error)
+	// CloseHalfOpen закрывает breaker, только если он половинчато открыт:
+	// исход, прощённый флагом узла, разрешает пробу, не трогая счёт отказов
+	// (§119.4). Возвращает, закрыл ли.
+	CloseHalfOpen(ctx context.Context, key string) (bool, error)
 }
 
 // noopBreaker используется, если CB отключён (cfg-зависимость не настроена).
@@ -109,6 +118,8 @@ func (noopBreaker) RecordSuccess(context.Context, string) error { return nil }
 func (noopBreaker) RecordFailure(context.Context, string, domain.BreakerPolicy) error {
 	return nil
 }
+func (noopBreaker) RetryAfter(context.Context, string) (time.Duration, error) { return 0, nil }
+func (noopBreaker) CloseHalfOpen(context.Context, string) (bool, error)       { return false, nil }
 
 // HostResolver — неблокирующий lookup PTR-имени клиента (§67, колонка
 // client_host). Контракт: значение возвращается МГНОВЕННО из кеша или "";
@@ -282,8 +293,13 @@ func (u *SendUsecase) Send(ctx context.Context, in SendInput) SendOutput {
 		if in.LoggingEnabled && !in.DryRun {
 			u.logw.Write(ctx, in.ClickHouseTable, rec)
 		}
+		// §119.5: статус и Error прежние — на них держатся DLQ, метрики и исход
+		// узла; тело и заголовки — для клиента, который до §119 получал пустой
+		// 503 и не знал, когда повторить.
 		return SendOutput{
 			StatusCode: 503,
+			Headers:    u.breakerOpenHeaders(ctx, in),
+			Body:       []byte(breakerOpenBody),
 			Error:      "circuit breaker open",
 			DurationMs: rec.Duration,
 		}
